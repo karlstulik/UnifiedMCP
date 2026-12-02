@@ -39,6 +39,7 @@ from unified_mcp.models import (
     AIToolConfig,
     AIToolCreateRequest,
     AIToolUpdateRequest,
+    AppSettingsUpdateRequest,
     LocalSoftwareConfig,
     LocalSoftwareCreateRequest,
     LocalSoftwareUpdateRequest,
@@ -46,6 +47,7 @@ from unified_mcp.models import (
     ServerStateResponse,
     ServerUpdateRequest,
 )
+from unified_mcp.startup import get_start_on_boot, is_startup_supported, set_start_on_boot
 from unified_mcp.unified_server import current_client_id
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -141,6 +143,9 @@ def create_web_app(
         target_client = tool_ids[0] if tool_ids and len(tool_ids) == 1 else None
         await manager.refresh_client_catalog(target_client)
 
+        if not manager.store.get_settings().auto_sync_ai_tools:
+            return
+
         servers = manager.store.list_servers()
         software = manager.store.list_software()
         if tool_ids is not None:
@@ -232,6 +237,46 @@ def create_web_app(
     async def list_aggregated_tools() -> JSONResponse:
         tools = [t.model_dump(mode="json", by_alias=True) for t in manager.get_all_tools()]
         return JSONResponse(content={"tools": tools})
+
+    # ------------------------------------------------------------------
+    # General Application Options / Settings
+    # ------------------------------------------------------------------
+
+    @app.get("/api/settings")
+    async def get_settings() -> dict[str, Any]:
+        settings = manager.store.get_settings()
+        supported = is_startup_supported()
+        if supported:
+            actual_boot = get_start_on_boot()
+            if actual_boot != settings.start_on_boot:
+                settings = manager.store.update_settings(
+                    AppSettingsUpdateRequest(start_on_boot=actual_boot)
+                )
+        data = settings.model_dump(mode="json")
+        data["startup_supported"] = supported
+        return data
+
+    @app.put("/api/settings")
+    async def update_settings(payload: AppSettingsUpdateRequest) -> dict[str, Any]:
+        current = manager.store.get_settings()
+        next_boot = payload.start_on_boot if payload.start_on_boot is not None else current.start_on_boot
+        next_minimized = (
+            payload.start_minimized if payload.start_minimized is not None else current.start_minimized
+        )
+        supported = is_startup_supported()
+        if payload.start_on_boot is not None or (
+            payload.start_minimized is not None and next_boot
+        ):
+            try:
+                effective_boot = set_start_on_boot(next_boot, minimized=next_minimized)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            payload = payload.model_copy(update={"start_on_boot": effective_boot})
+
+        updated = manager.store.update_settings(payload)
+        data = updated.model_dump(mode="json")
+        data["startup_supported"] = supported
+        return data
 
     # ------------------------------------------------------------------
     # Downstream MCP Servers

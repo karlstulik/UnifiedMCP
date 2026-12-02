@@ -391,9 +391,30 @@ class AutoDetectResponse(BaseModel):
     last_scanned_at: str | None = None
 
 
+class AppSettings(BaseModel):
+    """Persistent general application options."""
+
+    start_on_boot: bool = Field(default=False)
+    start_minimized: bool = Field(default=False)
+    auto_sync_ai_tools: bool = Field(default=True)
+    confirm_before_delete: bool = Field(default=True)
+    auto_refresh_interval_sec: int = Field(default=0, ge=0, le=3600)
+
+
+class AppSettingsUpdateRequest(BaseModel):
+    """Partial update payload for application options."""
+
+    start_on_boot: bool | None = None
+    start_minimized: bool | None = None
+    auto_sync_ai_tools: bool | None = None
+    confirm_before_delete: bool | None = None
+    auto_refresh_interval_sec: int | None = Field(default=None, ge=0, le=3600)
+
+
 class AppConfigFile(BaseModel):
     version: int = 1
     servers: list[ServerConfig] = Field(default_factory=list)
     software: list[LocalSoftwareConfig] = Field(default_factory=list)
     ai_tools: list[AIToolConfig] = Field(default_factory=list)
     discovery_cache: AutoDetectResponse | None = Field(default=None)
+    settings: AppSettings = Field(default_factory=AppSettings)

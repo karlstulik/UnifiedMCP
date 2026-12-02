@@ -10,6 +10,8 @@ from pydantic import BaseModel
 from unified_mcp.models import (
     AIToolConfig,
     AppConfigFile,
+    AppSettings,
+    AppSettingsUpdateRequest,
     AutoDetectResponse,
     LocalSoftwareConfig,
     ServerConfig,
@@ -28,6 +30,7 @@ class ConfigStore:
         self._software: dict[str, LocalSoftwareConfig] = {}
         self._ai_tools: dict[str, AIToolConfig] = {}
         self._discovery_cache: AutoDetectResponse | None = None
+        self._settings: AppSettings = AppSettings()
         self.load()
 
     def load(self) -> list[ServerConfig]:
@@ -37,6 +40,7 @@ class ConfigStore:
                 self._software = {}
                 self._ai_tools = {}
                 self._discovery_cache = None
+                self._settings = AppSettings()
                 return []
             raw = self.path.read_text(encoding="utf-8")
             if not raw.strip():
@@ -44,6 +48,7 @@ class ConfigStore:
                 self._software = {}
                 self._ai_tools = {}
                 self._discovery_cache = None
+                self._settings = AppSettings()
                 return []
             parsed = AppConfigFile.model_validate(json.loads(raw))
             self._servers = {s.id: s for s in parsed.servers}
@@ -54,6 +59,7 @@ class ConfigStore:
                 if parsed.discovery_cache is not None
                 else None
             )
+            self._settings = parsed.settings.model_copy(deep=True)
             return list(self._servers.values())
 
     def _save_locked(self) -> None:
@@ -67,6 +73,7 @@ class ConfigStore:
                 if self._discovery_cache is not None
                 else None
             ),
+            settings=self._settings.model_copy(deep=True),
         )
         tmp_path = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp_path.write_text(
@@ -202,3 +209,23 @@ class ConfigStore:
             if self._discovery_cache is not None:
                 self._discovery_cache = None
                 self._save_locked()
+
+    # ------------------------------------------------------------------
+    # General application settings
+    # ------------------------------------------------------------------
+
+    def get_settings(self) -> AppSettings:
+        """Return a copy of the stored application settings."""
+        with self._lock:
+            return self._settings.model_copy(deep=True)
+
+    def update_settings(self, update: AppSettingsUpdateRequest | AppSettings) -> AppSettings:
+        """Merge partial updates (or replace settings) and persist to disk."""
+        with self._lock:
+            if isinstance(update, AppSettings):
+                self._settings = update.model_copy(deep=True)
+            else:
+                patch = update.model_dump(exclude_none=True)
+                self._settings = self._settings.model_copy(update=patch)
+            self._save_locked()
+            return self._settings.model_copy(deep=True)

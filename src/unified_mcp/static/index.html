@@ -755,6 +755,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <button id="optionsBtn" onclick="openOptionsModal()">Options</button>
         <button onclick="loadAll()">Refresh</button>
       </div>
     </header>
@@ -1002,6 +1003,52 @@
     </div>
   </div>
 
+  <!-- Options Modal -->
+  <div id="optionsBackdrop" class="modal-backdrop" onclick="if(event.target===this) closeModal('optionsBackdrop')">
+    <div class="modal">
+      <h3>Options</h3>
+      <form id="optionsForm" class="form-grid" onsubmit="saveOptionsForm(event)">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Startup</div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="optStartOnBoot" />
+          <span>Start on boot <span style="color:var(--muted);font-size:12px;">(Launch Unified MCP when you sign in)</span></span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="optStartMinimized" />
+          <span>Start minimized to system tray <span style="color:var(--muted);font-size:12px;">(When launched on boot)</span></span>
+        </label>
+        <div id="optStartupUnsupported" style="display:none;font-size:12px;color:var(--warn);">
+          Start on boot is only supported on Windows.
+        </div>
+
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);margin-top:6px;">General</div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="optAutoSync" checked />
+          <span>Auto-sync AI agent configs on changes</span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="optConfirmDelete" checked />
+          <span>Confirm before deleting items</span>
+        </label>
+        <label class="field">
+          Auto-refresh dashboard
+          <select id="optAutoRefresh">
+            <option value="0">Off</option>
+            <option value="10">Every 10 seconds</option>
+            <option value="30">Every 30 seconds</option>
+            <option value="60">Every 60 seconds</option>
+          </select>
+        </label>
+
+        <div id="optionsFormError" class="form-error"></div>
+        <div class="modal-footer">
+          <button type="button" onclick="closeModal('optionsBackdrop')">Cancel</button>
+          <button type="submit" class="btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Confirm Modal -->
   <div id="confirmBackdrop" class="modal-backdrop" style="z-index:180;">
     <div class="modal" style="max-width:420px;">
@@ -1028,6 +1075,14 @@
       selectedAgentId: null,
       filter: "all",
       detectedAgents: [],
+      settings: {
+        start_on_boot: false,
+        start_minimized: false,
+        auto_sync_ai_tools: true,
+        confirm_before_delete: true,
+        auto_refresh_interval_sec: 0,
+        startup_supported: true,
+      },
       discoverData: null,
       discoverTab: "apps",
     };
@@ -1277,6 +1332,9 @@
     function closeModal(id) { document.getElementById(id).classList.remove("open"); }
 
     function confirmAction(title, message) {
+      if (state.settings && state.settings.confirm_before_delete === false) {
+        return Promise.resolve(true);
+      }
       return new Promise(resolve => {
         document.getElementById("confirmTitle").textContent = title;
         document.getElementById("confirmMessage").textContent = message;
@@ -1327,18 +1385,23 @@
     }
 
     async function loadAll() {
-      const [info, agents, servers, software, programFiles] = await Promise.all([
+      const [info, agents, servers, software, programFiles, settings] = await Promise.all([
         api("/api/info"),
         api("/api/ai-tools"),
         api("/api/servers"),
         api("/api/software"),
         api("/api/program-files").catch(() => ({ servers: {}, software: {} })),
+        api("/api/settings").catch(() => state.settings),
       ]);
       state.info = info;
       state.agents = agents;
       state.servers = servers;
       state.software = software;
       state.programFiles = programFiles || { servers: {}, software: {} };
+      if (settings) {
+        state.settings = settings;
+        applyAutoRefreshInterval();
+      }
 
       if (!state.selectedAgentId || !agents.some(a => a.id === state.selectedAgentId)) {
         state.selectedAgentId = agents.length ? agents[0].id : null;
@@ -2282,6 +2345,77 @@
       closeModal("softwareModalBackdrop");
       await loadAll();
       toast("Deleted");
+    }
+
+    // ------------------------------------------------------------------
+    // Options Modal
+    // ------------------------------------------------------------------
+    let autoRefreshTimer = null;
+
+    function applyAutoRefreshInterval() {
+      if (autoRefreshTimer) {
+        clearInterval(autoRefreshTimer);
+        autoRefreshTimer = null;
+      }
+      const sec = Number(state.settings?.auto_refresh_interval_sec || 0);
+      if (sec > 0) {
+        autoRefreshTimer = setInterval(() => {
+          loadAll().catch(() => {});
+        }, sec * 1000);
+      }
+    }
+
+    function populateOptionsForm(settings) {
+      const bootEl = document.getElementById("optStartOnBoot");
+      const minEl = document.getElementById("optStartMinimized");
+      const unsupportedEl = document.getElementById("optStartupUnsupported");
+      const supported = settings.startup_supported !== false;
+      bootEl.checked = Boolean(settings.start_on_boot);
+      bootEl.disabled = !supported;
+      minEl.checked = Boolean(settings.start_minimized);
+      minEl.disabled = !supported;
+      unsupportedEl.style.display = supported ? "none" : "block";
+      document.getElementById("optAutoSync").checked = settings.auto_sync_ai_tools !== false;
+      document.getElementById("optConfirmDelete").checked = settings.confirm_before_delete !== false;
+      document.getElementById("optAutoRefresh").value = String(settings.auto_refresh_interval_sec || 0);
+    }
+
+    async function openOptionsModal() {
+      document.getElementById("optionsFormError").textContent = "";
+      populateOptionsForm(state.settings || {});
+      openModal("optionsBackdrop");
+      try {
+        const latest = await api("/api/settings");
+        state.settings = latest;
+        populateOptionsForm(latest);
+      } catch (err) {
+        document.getElementById("optionsFormError").textContent = err.message;
+      }
+    }
+
+    async function saveOptionsForm(e) {
+      e.preventDefault();
+      const errEl = document.getElementById("optionsFormError");
+      errEl.textContent = "";
+      const payload = {
+        start_on_boot: document.getElementById("optStartOnBoot").checked,
+        start_minimized: document.getElementById("optStartMinimized").checked,
+        auto_sync_ai_tools: document.getElementById("optAutoSync").checked,
+        confirm_before_delete: document.getElementById("optConfirmDelete").checked,
+        auto_refresh_interval_sec: Number(document.getElementById("optAutoRefresh").value || 0),
+      };
+      try {
+        const updated = await api("/api/settings", {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        state.settings = updated;
+        applyAutoRefreshInterval();
+        closeModal("optionsBackdrop");
+        toast("Options saved");
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
     }
 
     // ------------------------------------------------------------------
