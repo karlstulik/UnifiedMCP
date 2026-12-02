@@ -27,6 +27,7 @@ from unified_mcp.ai_tools import (
     sync_ai_tool_config,
 )
 from unified_mcp.detector import AutoDetectResponse, run_auto_detect
+from unified_mcp.icons import extract_icon_png, resolve_icon_executable
 from unified_mcp.manager import MCPServerManager
 from unified_mcp.models import (
     AIToolConfig,
@@ -161,6 +162,30 @@ def create_web_app(
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/api/icon", include_in_schema=False)
+    async def get_item_icon(
+        path: str = "",
+        command: str = "",
+        name: str = "",
+        size: int = 48,
+    ) -> Response:
+        clamped_size = max(16, min(size, 128))
+        source = resolve_icon_executable(
+            executable=path or None,
+            command=command or None,
+            name=name or None,
+        )
+        if source is None:
+            return Response(status_code=404)
+        png_bytes = extract_icon_png(source, size=clamped_size)
+        if not png_bytes:
+            return Response(status_code=404)
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     # ------------------------------------------------------------------
     # Overview & Tools

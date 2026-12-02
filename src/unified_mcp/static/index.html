@@ -189,6 +189,37 @@
     .agent-item-name { font-weight: 600; font-size: 14px; }
     .agent-item-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 
+    .item-icon {
+      position: relative;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      border-radius: 9px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      color: var(--text);
+    }
+    .item-icon-sm { width: 30px; height: 30px; border-radius: 8px; }
+    .item-icon-md { width: 38px; height: 38px; border-radius: 10px; }
+    .item-icon-lg { width: 46px; height: 46px; border-radius: 12px; }
+    .item-icon svg { width: 64%; height: 64%; display: block; }
+    .item-icon img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      padding: 4px;
+      background: var(--surface-2);
+    }
+    .item-icon-monogram {
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: -0.02em;
+      color: #fff;
+    }
+
     .badge {
       display: inline-flex;
       align-items: center;
@@ -318,25 +349,41 @@
     }
 
     .software-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+      gap: 12px;
+      align-items: stretch;
     }
 
     .software-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 14px 16px;
+      padding: 16px;
       display: flex;
-      align-items: center;
+      flex-direction: column;
       justify-content: space-between;
-      gap: 14px;
-      transition: border-color 0.15s;
+      gap: 12px;
+      min-width: 0;
+      transition: border-color 0.15s, background 0.15s, transform 0.15s;
+    }
+
+    .software-card:hover {
+      border-color: #3a4c70;
+      background: #141b2b;
+      transform: translateY(-1px);
     }
 
     .software-card.assigned {
-      border-color: rgba(79, 140, 255, 0.45);
+      border-color: rgba(79, 140, 255, 0.5);
+      background: linear-gradient(180deg, rgba(79, 140, 255, 0.06), var(--surface) 60%);
+    }
+
+    .software-card-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      min-width: 0;
     }
 
     .software-main {
@@ -348,38 +395,45 @@
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
     }
 
     .software-name {
       font-weight: 600;
       font-size: 15px;
+      line-height: 1.3;
+      word-break: break-word;
     }
 
     .software-desc {
       font-size: 12.5px;
       color: var(--muted);
-      margin-top: 4px;
+      line-height: 1.45;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
       overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      word-break: break-word;
     }
 
     .software-err {
       font-size: 12px;
       color: #fca5a5;
-      margin-top: 4px;
+      word-break: break-word;
     }
 
     .software-actions {
       display: flex;
       align-items: center;
       gap: 6px;
-      flex-shrink: 0;
       flex-wrap: wrap;
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid rgba(37, 48, 71, 0.65);
     }
 
     .empty-state {
+      grid-column: 1 / -1;
       background: var(--surface);
       border: 1px dashed var(--border);
       border-radius: var(--radius);
@@ -387,6 +441,12 @@
       text-align: center;
       color: var(--muted);
       font-size: 13.5px;
+    }
+
+    @media (max-width: 600px) {
+      .container { padding: 14px 14px 48px; }
+      .toolbar-right { width: 100%; justify-content: stretch; }
+      .search-input { max-width: none; width: 100%; }
     }
 
     /* Modals */
@@ -567,8 +627,6 @@
         </div>
       </div>
       <div class="header-actions">
-        <button onclick="openDiscoverSoftwareModal()">Discover Software</button>
-        <button class="btn-primary" onclick="openAddSoftwareModal()">+ Add Custom</button>
         <button onclick="loadAll()">Refresh</button>
       </div>
     </header>
@@ -587,11 +645,13 @@
 
         <div class="toolbar">
           <div class="filter-pills">
-            <button class="pill-btn active" id="pillAssigned" onclick="setFilter('assigned')">Assigned</button>
-            <button class="pill-btn" id="pillAll" onclick="setFilter('all')">All Software</button>
+            <button class="pill-btn active" id="pillAll" onclick="setFilter('all')">All Software</button>
+            <button class="pill-btn" id="pillAssigned" onclick="setFilter('assigned')">Assigned</button>
           </div>
           <div class="toolbar-right">
             <input type="text" id="searchInput" class="search-input" placeholder="Search software…" oninput="renderSoftwareList()" />
+            <button onclick="openDiscoverSoftwareModal()">Discover Software</button>
+            <button class="btn-primary" onclick="openAddSoftwareModal()">+ Add Custom</button>
           </div>
         </div>
 
@@ -827,7 +887,7 @@
       servers: [],
       software: [],
       selectedAgentId: null,
-      filter: "assigned",
+      filter: "all",
       detectedAgents: [],
       discoverData: null,
       discoverTab: "apps",
@@ -841,6 +901,193 @@
       return String(str ?? "").replace(/[&<>"']/g, c => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
       }[c]));
+    }
+
+    const AGENT_BRAND_SVGS = {
+      antigravity: {
+        bg: "linear-gradient(135deg, #2563eb, #7c3aed)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3L4.5 20h3.1l1.7-4h5.4l1.7 4h3.1L12 3zm-1.6 10.2L12 9.2l1.6 4h-3.2z" fill="#fff"/></svg>`,
+      },
+      cursor: {
+        bg: "linear-gradient(135deg, #1e293b, #0f172a)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 2L20.66 7v10L12 22l-8.66-5V7L12 2z" stroke="#e2e8f0" stroke-width="1.7" fill="rgba(255,255,255,0.06)"/><path d="M12 2v10l8.66 5M12 12L3.34 17" stroke="#94a3b8" stroke-width="1.5"/><path d="M12 12l8.66-5" stroke="#fff" stroke-width="1.7"/></svg>`,
+      },
+      claude: {
+        bg: "linear-gradient(135deg, #d97757, #b45339)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5v4.2M12 17.3v4.2M2.5 12h4.2M17.3 12h4.2M5.3 5.3l3 3M15.7 15.7l3 3M18.7 5.3l-3 3M8.3 15.7l-3 3" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="12" r="2.6" fill="#fff"/></svg>`,
+      },
+      vscode: {
+        bg: "linear-gradient(135deg, #007acc, #005a9e)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M17.5 3.5L21 5.2v13.6l-3.5 1.7L9 13.8l-4.2 3.2-1.8-1 3.6-4L3 8l1.8-1L9 10.2l8.5-6.7z" fill="#fff" opacity="0.95"/><path d="M17.5 7.4L12.2 12l5.3 4.6V7.4z" fill="#005a9e"/></svg>`,
+      },
+      "vscode-insiders": {
+        bg: "linear-gradient(135deg, #24bfa5, #0f766e)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M17.5 3.5L21 5.2v13.6l-3.5 1.7L9 13.8l-4.2 3.2-1.8-1 3.6-4L3 8l1.8-1L9 10.2l8.5-6.7z" fill="#fff" opacity="0.95"/><path d="M17.5 7.4L12.2 12l5.3 4.6V7.4z" fill="#0f766e"/></svg>`,
+      },
+      windsurf: {
+        bg: "linear-gradient(135deg, #09b6a2, #0284c7)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 16c4.5 0 6.5-5 10-9 1.5 3.5 3.5 6 6 7-3.5 1.5-6 4.5-10 4.5-2.5 0-4.5-1-6-2.5z" fill="#fff"/></svg>`,
+      },
+      gemini: {
+        bg: "linear-gradient(135deg, #3b82f6, #8b5cf6)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5C12.8 7.8 16.2 11.2 21.5 12c-5.3.8-8.7 4.2-9.5 9.5-.8-5.3-4.2-8.7-9.5-9.5 5.3-.8 8.7-4.2 9.5-9.5z" fill="#fff"/></svg>`,
+      },
+      codex: {
+        bg: "linear-gradient(135deg, #10a37f, #0d9488)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8l7.8 4.5v9.4L12 21.2l-7.8-4.5V7.3L12 2.8z" stroke="#fff" stroke-width="2"/><path d="M9.5 9.5L7 12l2.5 2.5M14.5 9.5L17 12l-2.5 2.5M13 8.5l-2 7" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+      },
+      zed: {
+        bg: "linear-gradient(135deg, #084ccf, #2563eb)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M5 6h14l-9.5 12H19" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+      },
+      opencode: {
+        bg: "linear-gradient(135deg, #334155, #1e293b)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="15" rx="3" stroke="#93c5fd" stroke-width="1.8"/><path d="M8 9.5l3 2.5-3 2.5M12.5 14.5H16" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+      },
+      kiro: {
+        bg: "linear-gradient(135deg, #7c3aed, #4c1d95)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M7 19V11a5 5 0 0110 0v8l-2.5-1.8L12 19l-2.5-1.8L7 19z" fill="#fff"/><circle cx="10.2" cy="11" r="1" fill="#4c1d95"/><circle cx="13.8" cy="11" r="1" fill="#4c1d95"/></svg>`,
+      },
+      trae: {
+        bg: "linear-gradient(135deg, #10b981, #059669)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M5 6.5h14M12 6.5v12M8.5 11.5L12 15l3.5-3.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+      },
+      grok: {
+        bg: "linear-gradient(135deg, #18181b, #27272a)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="7.5" stroke="#fff" stroke-width="2"/><path d="M7.5 16.5L16.5 7.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+      },
+    };
+
+    const SOFTWARE_BRAND_SVGS = [
+      {
+        match: /\bgithub\b/i,
+        bg: "linear-gradient(135deg, #24292f, #111827)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5a9.5 9.5 0 00-3 18.5c.47.09.65-.2.65-.45v-1.6c-2.64.57-3.2-1.27-3.2-1.27-.43-1.1-1.06-1.4-1.06-1.4-.86-.59.07-.58.07-.58.95.07 1.45.98 1.45.98.85 1.45 2.22 1.03 2.76.79.09-.62.33-1.03.6-1.27-2.11-.24-4.33-1.06-4.33-4.7 0-1.04.37-1.89.98-2.55-.1-.24-.42-1.21.09-2.52 0 0 .8-.26 2.61.97a9.1 9.1 0 014.76 0c1.81-1.23 2.61-.97 2.61-.97.51 1.31.19 2.28.09 2.52.61.66.98 1.51.98 2.55 0 3.65-2.22 4.46-4.34 4.69.34.29.65.87.65 1.75v2.6c0 .25.17.55.65.45A9.5 9.5 0 0012 2.5z" fill="#fff"/></svg>`,
+      },
+      {
+        match: /\bgit\b/i,
+        bg: "linear-gradient(135deg, #f05032, #c2410c)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><circle cx="8" cy="6.5" r="2.2" stroke="#fff" stroke-width="2"/><circle cx="8" cy="17.5" r="2.2" stroke="#fff" stroke-width="2"/><circle cx="16.5" cy="9.5" r="2.2" stroke="#fff" stroke-width="2"/><path d="M8 8.7v6.6M10.2 7.5c2.8 0 4.5.5 5.2 1.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`,
+      },
+      {
+        match: /\bdocker\b/i,
+        bg: "linear-gradient(135deg, #2496ed, #0284c7)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 13.5h14.5c1 0 2-.5 2.5-1.5-.8-.5-1.7-.6-2.5-.3-.3-1.2-1.2-2-2.2-2.4-.5.9-.5 2 .1 2.7H4v1.5zM6.5 10.5h2v2h-2v-2zm3 0h2v2h-2v-2zm3 0h2v2h-2v-2zm-3-3h2v2h-2v-2zm3 0h2v2h-2v-2z" fill="#fff"/><path d="M3.5 14.5c.6 3.2 3.3 5 7.5 5 4.8 0 8.2-2.2 9.5-5.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+      },
+      {
+        match: /\b(chrome|chromium|browser|playwright|puppeteer|edge|firefox)\b/i,
+        bg: "linear-gradient(135deg, #2563eb, #1d4ed8)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="#fff" stroke-width="1.8"/><circle cx="12" cy="12" r="3.2" fill="#fff"/><path d="M12 8.8h7.8M9.2 13.6L5.3 6.9M14.8 13.6l-3.9 6.7" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+      },
+      {
+        match: /\b(postgres|sqlite|mysql|sql|database|db|redis|mongo|supabase)\b/i,
+        bg: "linear-gradient(135deg, #0ea5e9, #0369a1)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="6.5" rx="7" ry="2.8" stroke="#fff" stroke-width="1.9"/><path d="M5 6.5v5c0 1.55 3.13 2.8 7 2.8s7-1.25 7-2.8v-5M5 11.5v5c0 1.55 3.13 2.8 7 2.8s7-1.25 7-2.8v-5" stroke="#fff" stroke-width="1.9"/></svg>`,
+      },
+      {
+        match: /\b(filesystem|files?|folder|directory)\b/i,
+        bg: "linear-gradient(135deg, #f59e0b, #d97706)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M3.5 7.5a2 2 0 012-2h4l2 2h7a2 2 0 012 2v7a2 2 0 01-2 2h-13a2 2 0 01-2-2v-9z" stroke="#fff" stroke-width="1.9" fill="rgba(255,255,255,0.12)"/></svg>`,
+      },
+      {
+        match: /\b(python|uv|uvx|pip)\b/i,
+        bg: "linear-gradient(135deg, #3776ab, #ffd343)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5c-3 0-3.5 1.3-3.5 2.7v2h3.5v.8H6.5C4.8 9 3.5 10.1 3.5 12.2s1.2 3.3 2.8 3.3h1.7v-2c0-1.6 1.3-2.9 3-2.9h4c1.3 0 2.3-1 2.3-2.3V6.2c0-1.5-1.2-2.7-5.3-2.7z" fill="#fff"/><path d="M12 20.5c3 0 3.5-1.3 3.5-2.7v-2H12V15h5.5c1.7 0 3-1.1 3-3.2s-1.2-3.3-2.8-3.3H16v2c0 1.6-1.3 2.9-3 2.9H9c-1.3 0-2.3 1-2.3 2.3v2.1c0 1.5 1.2 2.7 5.3 2.7z" fill="#fff" opacity="0.82"/></svg>`,
+      },
+      {
+        match: /\b(node|npm|npx|javascript|typescript)\b/i,
+        bg: "linear-gradient(135deg, #3c873a, #166534)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8l7.8 4.5v9.4L12 21.2l-7.8-4.5V7.3L12 2.8z" stroke="#fff" stroke-width="2" fill="rgba(255,255,255,0.1)"/></svg>`,
+      },
+      {
+        match: /\b(cad|3d|solid|blender|mesh)\b/i,
+        bg: "linear-gradient(135deg, #6366f1, #4338ca)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" stroke="#fff" stroke-width="1.8"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" stroke="#fff" stroke-width="1.8"/></svg>`,
+      },
+      {
+        match: /\b(deck|slide|present|powerpoint)\b/i,
+        bg: "linear-gradient(135deg, #ec4899, #be185d)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="12" rx="2" stroke="#fff" stroke-width="1.9"/><path d="M8 20l4-3 4 3M7.5 10h9M7.5 13h5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+      },
+      {
+        match: /\b(photo|image|design|fig|vector|art|paint|texture|effect|light)\b/i,
+        bg: "linear-gradient(135deg, #8b5cf6, #6d28d9)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke="#fff" stroke-width="1.8"/><circle cx="9" cy="9.5" r="1.5" fill="#fff"/><path d="M5 17l4.5-4.5 3.5 3.5 2.5-2.5L19 17" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+      },
+      {
+        match: /\b(sound|audio|music|ffmpeg|film|video|vlc|obs)\b/i,
+        bg: "linear-gradient(135deg, #f43f5e, #be123c)",
+        svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`,
+      },
+    ];
+
+    function fallbackSvgFor(opts) {
+      const id = (opts.id || "").toLowerCase();
+      const name = (opts.name || "").toLowerCase();
+      if (opts.category === "agent") {
+        const direct = AGENT_BRAND_SVGS[id];
+        if (direct) return direct;
+        for (const [key, val] of Object.entries(AGENT_BRAND_SVGS)) {
+          if (id.includes(key) || name.includes(key)) return val;
+        }
+        if (opts.kind === "cli") {
+          return {
+            bg: "linear-gradient(135deg, #334155, #1e293b)",
+            svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M6 8l4 4-4 4M12 16h6" stroke="#93c5fd" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+          };
+        }
+        if (opts.kind === "desktop") {
+          return {
+            bg: "linear-gradient(135deg, #4f46e5, #3730a3)",
+            svg: `<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="12" rx="2" stroke="#fff" stroke-width="1.9"/><path d="M8.5 20h7M12 16.5V20" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>`,
+          };
+        }
+        return {
+          bg: "linear-gradient(135deg, #3b82f6, #1d4ed8)",
+          svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M8.5 8.5L5 12l3.5 3.5M15.5 8.5L19 12l-3.5 3.5M13.5 7l-3 10" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        };
+      }
+
+      const hay = `${opts.id || ""} ${opts.name || ""}`;
+      for (const entry of SOFTWARE_BRAND_SVGS) {
+        if (entry.match.test(hay)) return entry;
+      }
+
+      if (opts.category === "server") {
+        const isHttp = opts.transport && opts.transport !== "stdio";
+        return isHttp
+          ? {
+              bg: "linear-gradient(135deg, #0ea5e9, #2563eb)",
+              svg: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="#fff" stroke-width="1.8"/><path d="M3.8 12h16.4M12 3.5c2.6 2.5 2.6 14.5 0 17M12 3.5c-2.6 2.5-2.6 14.5 0 17" stroke="#fff" stroke-width="1.6"/></svg>`,
+            }
+          : {
+              bg: "linear-gradient(135deg, #4f8cff, #6366f1)",
+              svg: `<svg viewBox="0 0 24 24" fill="none"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 01-10 0V8zM12 16v5" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+            };
+      }
+
+      const letter = (opts.name || opts.id || "?").trim().charAt(0).toUpperCase();
+      return {
+        bg: "linear-gradient(135deg, #475569, #334155)",
+        html: `<span class="item-icon-monogram">${esc(letter)}</span>`,
+      };
+    }
+
+    function renderItemIcon(opts) {
+      const size = opts.size || "md";
+      const px = size === "lg" ? 64 : size === "sm" ? 36 : 48;
+      const fallback = fallbackSvgFor(opts);
+      const params = new URLSearchParams();
+      if (opts.executable) params.set("path", opts.executable);
+      if (opts.command) params.set("command", opts.command);
+      if (opts.name) params.set("name", opts.name);
+      params.set("size", String(px));
+      const hasSource = Boolean(opts.executable || opts.command);
+      const imgHtml = hasSource
+        ? `<img src="/api/icon?${params.toString()}" alt="" loading="lazy" onerror="this.remove()" />`
+        : "";
+      const inner = fallback.svg || fallback.html || "";
+      return `<div class="item-icon item-icon-${size}" style="background:${fallback.bg};">${inner}${imgHtml}</div>`;
     }
 
     function toast(msg) {
@@ -957,9 +1204,19 @@
         const count = countAssigned(a);
         return `
           <div class="agent-item ${active}" onclick="selectAgent('${esc(a.id)}')">
-            <div style="min-width:0;">
-              <div class="agent-item-name">${esc(a.name)}</div>
-              <div class="agent-item-meta">${esc(a.kind.toUpperCase())} • ${count} assigned</div>
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+              ${renderItemIcon({
+                category: "agent",
+                id: a.id,
+                name: a.name,
+                kind: a.kind,
+                executable: a.executable,
+                size: "sm",
+              })}
+              <div style="min-width:0;">
+                <div class="agent-item-name">${esc(a.name)}</div>
+                <div class="agent-item-meta">${esc(a.kind.toUpperCase())} • ${count} assigned</div>
+              </div>
             </div>
             <span class="badge ${a.enabled ? "badge-ok" : ""}">${a.enabled ? "On" : "Off"}</span>
           </div>
@@ -995,13 +1252,23 @@
       const assignedCount = countAssigned(agent);
       el.innerHTML = `
         <div class="hero-card">
-          <div style="min-width:0;flex:1;">
-            <div class="hero-title">
-              <h2>${esc(agent.name)}</h2>
-              <span class="badge badge-accent">${esc(modeLabel)}</span>
-              <span class="badge">${assignedCount} assigned</span>
+          <div style="display:flex;align-items:center;gap:14px;min-width:0;flex:1;">
+            ${renderItemIcon({
+              category: "agent",
+              id: agent.id,
+              name: agent.name,
+              kind: agent.kind,
+              executable: agent.executable,
+              size: "lg",
+            })}
+            <div style="min-width:0;flex:1;">
+              <div class="hero-title">
+                <h2>${esc(agent.name)}</h2>
+                <span class="badge badge-accent">${esc(modeLabel)}</span>
+                <span class="badge">${assignedCount} assigned</span>
+              </div>
+              <div class="hero-path">${esc(agent.config_path || "No config file path set")}</div>
             </div>
-            <div class="hero-path">${esc(agent.config_path || "No config file path set")}</div>
           </div>
           <div class="hero-actions">
             ${agent.config_path ? `<button class="btn-primary" onclick="syncAgent('${esc(agent.id)}')">Sync Config</button>` : ""}
@@ -1097,14 +1364,25 @@
 
         return `
           <div class="software-card ${assigned ? "assigned" : ""}">
-            <div class="software-main">
-              <div class="software-header">
-                <span class="software-name">${esc(it.name)}</span>
-                ${statusBadge}
+            <div class="software-card-top">
+              ${renderItemIcon({
+                category: it.type,
+                id: it.id,
+                name: it.name,
+                executable: it.type === "software" ? it.raw.executable : null,
+                command: it.type === "server" ? it.raw.config.command : null,
+                transport: it.type === "server" ? it.raw.config.transport : null,
+                size: "md",
+              })}
+              <div class="software-main">
+                <div class="software-header">
+                  <span class="software-name">${esc(it.name)}</span>
+                  ${statusBadge}
+                </div>
               </div>
-              <div class="software-desc">${esc(it.description)}</div>
-              ${it.error ? `<div class="software-err">${esc(it.error)}</div>` : ""}
             </div>
+            ${it.description ? `<div class="software-desc" title="${esc(it.description)}">${esc(it.description)}</div>` : ""}
+            ${it.error ? `<div class="software-err">${esc(it.error)}</div>` : ""}
             <div class="software-actions">
               ${agent ? `
                 <button class="btn-sm ${assigned ? "btn-success" : ""}" onclick="toggleAssign('${it.type}','${esc(it.id)}')">
@@ -1210,6 +1488,14 @@
         const added = existing.has(d.id);
         return `
           <div class="detect-item">
+            ${renderItemIcon({
+              category: "agent",
+              id: d.id,
+              name: d.name,
+              kind: d.kind,
+              executable: d.executable,
+              size: "sm",
+            })}
             <div class="detect-item-info">
               <div class="detect-item-title">
                 <span>${esc(d.name)}</span>
@@ -1399,6 +1685,14 @@
       if (state.discoverTab === "apps") {
         el.innerHTML = items.map((app, i) => `
           <div class="detect-item">
+            ${renderItemIcon({
+              category: app.has_native_mcp ? "server" : "software",
+              id: app.id,
+              name: app.name,
+              executable: app.executable,
+              command: app.mcp_command,
+              size: "sm",
+            })}
             <div class="detect-item-info">
               <div class="detect-item-title">
                 <span>${esc(app.name)}</span>
@@ -1418,6 +1712,14 @@
       } else {
         el.innerHTML = items.map(srv => `
           <div class="detect-item">
+            ${renderItemIcon({
+              category: "server",
+              id: srv.id,
+              name: srv.name,
+              command: srv.command,
+              transport: srv.transport,
+              size: "sm",
+            })}
             <div class="detect-item-info">
               <div class="detect-item-title">
                 <span>${esc(srv.name)}</span>
