@@ -20,20 +20,43 @@ _SCRIPT_EXTENSIONS = {".cmd", ".bat"}
 _GENERIC_RUNTIME_EXES = {
     "bash.exe",
     "bun.exe",
+    "bunx.exe",
     "cmd.exe",
     "cscript.exe",
     "deno.exe",
+    "docker.exe",
+    "dotnet.exe",
     "java.exe",
     "javaw.exe",
     "node.exe",
+    "npm.exe",
+    "npx.exe",
+    "pipx.exe",
+    "pnpm.exe",
+    "podman.exe",
     "powershell.exe",
     "pwsh.exe",
     "py.exe",
     "python.exe",
+    "python3.exe",
     "pythonw.exe",
     "ruby.exe",
     "sh.exe",
+    "uv.exe",
+    "uvx.exe",
     "wscript.exe",
+    "wsl.exe",
+    "yarn.exe",
+}
+_GENERIC_RUNNER_NAMES = {exe[:-4] for exe in _GENERIC_RUNTIME_EXES} | {
+    "nodejs",
+    "pip",
+    "pnpx",
+    "tsx",
+    "ts-node",
+    "go",
+    "cargo",
+    "zsh",
 }
 _CMD_EXE_RE = re.compile(r'"([^"\r\n]+?\.exe)"|([^\s"\'<>|&;]+\.exe)', re.IGNORECASE)
 
@@ -158,13 +181,28 @@ def _resolve_candidate_path(candidate: Path, name: str | None = None) -> Path | 
     return None
 
 
+def _is_generic_runner_command(raw: str | None) -> bool:
+    if not raw or not raw.strip():
+        return False
+    cleaned = raw.strip().strip('"').strip("'")
+    base = Path(cleaned).name.lower()
+    for ext in (".exe", ".cmd", ".bat"):
+        if base.endswith(ext):
+            base = base[: -len(ext)]
+            break
+    return base in _GENERIC_RUNNER_NAMES
+
+
 def resolve_icon_executable(
     executable: str | None = None,
     command: str | None = None,
     name: str | None = None,
 ) -> Path | None:
     """Resolve the best local executable or icon file for an agent or software item."""
-    for raw in (executable, command):
+    sources: list[str | None] = [executable]
+    if not _is_generic_runner_command(command):
+        sources.append(command)
+    for raw in sources:
         candidate = _find_exe_candidate(raw)
         if candidate is not None:
             resolved = _resolve_candidate_path(candidate, name=name)

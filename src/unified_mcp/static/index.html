@@ -1195,19 +1195,38 @@
       };
     }
 
+    const GENERIC_RUNNER_COMMANDS = new Set([
+      "npx", "npm", "pnpm", "pnpx", "yarn", "bun", "bunx",
+      "uv", "uvx", "pip", "pipx", "python", "python3", "py", "pythonw",
+      "node", "nodejs", "deno", "tsx", "ts-node",
+      "ruby", "java", "javaw", "dotnet", "go", "cargo",
+      "docker", "podman", "wsl",
+      "cmd", "powershell", "pwsh", "bash", "sh", "zsh",
+    ]);
+
+    function isGenericRunnerCommand(cmd) {
+      if (!cmd) return false;
+      const trimmed = String(cmd).trim().replace(/^["']|["']$/g, "");
+      const base = trimmed.split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat)$/i, "");
+      return GENERIC_RUNNER_COMMANDS.has(base);
+    }
+
     function renderItemIcon(opts) {
       const size = opts.size || "md";
       const px = size === "lg" ? 64 : size === "sm" ? 36 : 48;
       const fallback = fallbackSvgFor(opts);
-      const params = new URLSearchParams();
-      if (opts.executable) params.set("path", opts.executable);
-      if (opts.command) params.set("command", opts.command);
-      if (opts.name) params.set("name", opts.name);
-      params.set("size", String(px));
-      const hasSource = Boolean(opts.executable || opts.command);
-      const imgHtml = hasSource
-        ? `<img src="/api/icon?${params.toString()}" alt="" loading="lazy" onerror="this.remove()" />`
-        : "";
+      const hasSource = Boolean(
+        opts.executable || (opts.command && !isGenericRunnerCommand(opts.command))
+      );
+      let imgHtml = "";
+      if (hasSource) {
+        const params = new URLSearchParams();
+        if (opts.executable) params.set("path", opts.executable);
+        if (opts.command) params.set("command", opts.command);
+        if (opts.name) params.set("name", opts.name);
+        params.set("size", String(px));
+        imgHtml = `<img src="/api/icon?${params.toString()}" alt="" loading="lazy" onerror="this.remove()" />`;
+      }
       const inner = fallback.svg || fallback.html || "";
       return `<div class="item-icon item-icon-${size}" style="background:${fallback.bg};">${inner}${imgHtml}</div>`;
     }
