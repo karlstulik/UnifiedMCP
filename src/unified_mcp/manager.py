@@ -19,6 +19,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
 from unified_mcp.config_store import ConfigStore
+from unified_mcp.recent_files import ProgramFileEntry, RecentFilesTracker, extract_cli_roots
 from unified_mcp.models import (
     AIToolConfig,
     AIToolCreateRequest,
@@ -214,6 +215,7 @@ class MCPServerManager:
 
     def __init__(self, store: ConfigStore) -> None:
         self.store = store
+        self.recent_files = RecentFilesTracker(self.store.path.with_name("created_files.json"))
         self._connections: dict[str, _ManagedConnection] = {}
         self._lock = asyncio.Lock()
         self._catalog_listeners: list[Callable[[], Awaitable[None]]] = []
@@ -368,18 +370,52 @@ class MCPServerManager:
             raise ValueError(f"Server '{config.name}' ({config.id}) is not a local stdio command.")
         return config.command, list(config.args), config.cwd
 
-    def launch_server(self, server_id: str) -> dict[str, Any]:
+    def launch_server(
+        self, server_id: str, file_path: str | None = None
+    ) -> dict[str, Any]:
         config = self.store.get_server(server_id)
         if not config:
             raise KeyError(f"Server '{server_id}' not found.")
         executable, args, cwd = self._resolve_server_program(config)
-        pid, cmd = self._launch_detached(executable, args, cwd=cwd)
+        pid, cmd = self._launch_detached(executable, args, cwd=cwd, file_path=file_path)
         return {
             "id": config.id,
             "name": config.name,
             "pid": pid,
             "command": cmd,
         }
+
+    def list_all_program_files(self, limit: int = 20) -> dict[str, dict[str, list[ProgramFileEntry]]]:
+        servers = {
+            cfg.id: self.recent_files.list_files_for_server(cfg, limit=limit)
+            for cfg in self.store.list_servers()
+        }
+        software = {
+            cfg.id: self.recent_files.list_files_for_software(cfg, limit=limit)
+            for cfg in self.store.list_software()
+        }
+        return {"servers": servers, "software": software}
+
+    def open_program_file(self, item_type: str, item_id: str, file_path: str) -> dict[str, Any]:
+        target = Path(file_path).resolve()
+        if not target.is_file():
+            raise ValueError(f"File not found: '{file_path}'.")
+        if item_type == "server":
+            try:
+                return self.launch_server(item_id, file_path=str(target))
+            except Exception:
+                pass
+        elif item_type == "software":
+            try:
+                return self.launch_software(item_id, file_path=str(target))
+            except Exception:
+                pass
+        if platform.system() == "Windows":
+            os.startfile(str(target))  # type: ignore[attr-defined]
+            return {"id": item_id, "name": target.name, "path": str(target)}
+        opener = "open" if platform.system() == "Darwin" else "xdg-open"
+        pid, cmd = self._launch_detached(opener, [str(target)])
+        return {"id": item_id, "name": target.name, "pid": pid, "command": cmd}
 
     def get_server_state(self, server_id: str) -> ServerStateResponse:
         config = self.store.get_server(server_id)
@@ -1164,11 +1200,14 @@ class MCPServerManager:
 
         try:
             if action == "launch":
+                file_arg = args_dict.get("file_path")
                 info = self.launch_software(
                     app_id,
                     extra_args=args_dict.get("args"),
-                    file_path=args_dict.get("file_path"),
+                    file_path=file_arg,
                 )
+                if file_arg:
+                    self.recent_files.record_file(app_id, str(file_arg))
                 return self._json_result(info)
             if action == "status":
                 return self._json_result(self.check_software_running(app_id))
@@ -1179,6 +1218,12 @@ class MCPServerManager:
                     args_dict.get("args") or [],
                     float(args_dict.get("timeout_seconds") or 60.0),
                 )
+                if info["exit_code"] == 0:
+                    app_cfg = self.store.get_software(app_id)
+                    roots = extract_cli_roots(app_cfg.default_args, app_cfg.cwd) if app_cfg else []
+                    self.recent_files.record_from_tool_call(
+                        app_id, args_dict, [info.get("stdout", "")], search_roots=roots
+                    )
                 return self._json_result(info, is_error=info["exit_code"] != 0)
             info = await asyncio.to_thread(
                 self.run_blender_python,
@@ -1187,6 +1232,12 @@ class MCPServerManager:
                 args_dict.get("blend_file"),
                 float(args_dict.get("timeout_seconds") or 120.0),
             )
+            if info["exit_code"] == 0:
+                app_cfg = self.store.get_software(app_id)
+                roots = extract_cli_roots(app_cfg.default_args, app_cfg.cwd) if app_cfg else []
+                self.recent_files.record_from_tool_call(
+                    app_id, args_dict, [info.get("stdout", "")], search_roots=roots
+                )
             return self._json_result(info, is_error=info["exit_code"] != 0)
         except Exception as exc:
             return self._text_result(str(exc), is_error=True)
@@ -1223,6 +1274,16 @@ class MCPServerManager:
 
         result = await conn.session.call_tool(tool_name, arguments or {})
         if isinstance(result, types.CallToolResult):
+            if not result.isError:
+                texts = [
+                    getattr(c, "text", "")
+                    for c in result.content
+                    if getattr(c, "type", None) == "text"
+                ]
+                roots = extract_cli_roots(conn.config.args, conn.config.cwd)
+                self.recent_files.record_from_tool_call(
+                    server_id, arguments, texts, search_roots=roots
+                )
             return result
         return self._text_result(str(result))
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -75,6 +76,12 @@ class SyncAIToolRequest(BaseModel):
 class LaunchExecutableRequest(BaseModel):
     executable: str
     name: str | None = None
+
+
+class OpenProgramFileRequest(BaseModel):
+    item_type: Literal["server", "software"]
+    item_id: str
+    path: str
 
 
 async def _call_api(fn: Callable[[], Awaitable[T] | T]) -> T:
@@ -383,6 +390,27 @@ def create_web_app(
     @app.post("/api/software/{app_id}/launch")
     async def launch_software(app_id: str) -> dict[str, Any]:
         return await _call_api(lambda: manager.launch_software(app_id))
+
+    @app.get("/api/program-files")
+    async def list_program_files(limit: int = 20) -> dict[str, Any]:
+        clamped_limit = max(1, min(limit, 50))
+        result = await asyncio.to_thread(manager.list_all_program_files, clamped_limit)
+        return {
+            "servers": {
+                k: [item.model_dump(mode="json") for item in v]
+                for k, v in result["servers"].items()
+            },
+            "software": {
+                k: [item.model_dump(mode="json") for item in v]
+                for k, v in result["software"].items()
+            },
+        }
+
+    @app.post("/api/program-files/open")
+    async def open_program_file(payload: OpenProgramFileRequest) -> dict[str, Any]:
+        return await _call_api(
+            lambda: manager.open_program_file(payload.item_type, payload.item_id, payload.path)
+        )
 
     # ------------------------------------------------------------------
     # AI Agents API

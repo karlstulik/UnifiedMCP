@@ -34,8 +34,7 @@
     }
 
     .container {
-      max-width: 1280px;
-      margin: 0 auto;
+      width: 100%;
       padding: 20px 20px 64px;
     }
 
@@ -350,7 +349,7 @@
 
     .software-list {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
       gap: 12px;
       align-items: stretch;
     }
@@ -430,6 +429,124 @@
       margin-top: auto;
       padding-top: 10px;
       border-top: 1px solid rgba(37, 48, 71, 0.65);
+    }
+
+    .software-files {
+      border-top: 1px solid rgba(37, 48, 71, 0.55);
+      padding-top: 8px;
+      margin-top: -2px;
+    }
+
+    .software-files-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: transparent;
+      border: 0;
+      padding: 4px 2px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      border-radius: 6px;
+    }
+
+    .software-files-toggle:hover {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      border-color: transparent;
+    }
+
+    .software-files-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .software-files-chevron {
+      display: inline-block;
+      font-size: 10px;
+      transition: transform 0.15s ease;
+    }
+
+    .software-files-toggle.expanded .software-files-chevron {
+      transform: rotate(90deg);
+    }
+
+    .software-files-list {
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 170px;
+      overflow-y: auto;
+    }
+
+    .software-file-item {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 2px;
+      padding: 6px 8px;
+      background: var(--surface-2);
+      border: 1px solid rgba(37, 48, 71, 0.7);
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .software-file-item:hover {
+      border-color: var(--accent);
+      background: rgba(79, 140, 255, 0.1);
+    }
+
+    .software-file-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .software-file-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+      flex: 1;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .software-file-folder {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      opacity: 0.85;
+    }
+
+    .software-file-meta {
+      color: var(--muted);
+      font-size: 11px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .software-files-empty {
+      padding: 6px 4px 2px;
+      font-size: 11.5px;
+      color: var(--muted);
     }
 
     .empty-state {
@@ -889,6 +1006,8 @@
       agents: [],
       servers: [],
       software: [],
+      programFiles: { servers: {}, software: {} },
+      expandedFiles: new Set(),
       selectedAgentId: null,
       filter: "all",
       detectedAgents: [],
@@ -1172,16 +1291,18 @@
     }
 
     async function loadAll() {
-      const [info, agents, servers, software] = await Promise.all([
+      const [info, agents, servers, software, programFiles] = await Promise.all([
         api("/api/info"),
         api("/api/ai-tools"),
         api("/api/servers"),
         api("/api/software"),
+        api("/api/program-files").catch(() => ({ servers: {}, software: {} })),
       ]);
       state.info = info;
       state.agents = agents;
       state.servers = servers;
       state.software = software;
+      state.programFiles = programFiles || { servers: {}, software: {} };
 
       if (!state.selectedAgentId || !agents.some(a => a.id === state.selectedAgentId)) {
         state.selectedAgentId = agents.length ? agents[0].id : null;
@@ -1323,6 +1444,54 @@
       return items.sort((a, b) => a.name.localeCompare(b.name));
     }
 
+    function getFilesForItem(itemType, itemId) {
+      const bucket = itemType === "server" ? state.programFiles?.servers : state.programFiles?.software;
+      return (bucket && bucket[itemId]) || [];
+    }
+
+    function toggleCardFiles(key) {
+      if (state.expandedFiles.has(key)) {
+        state.expandedFiles.delete(key);
+      } else {
+        state.expandedFiles.add(key);
+      }
+      renderSoftwareList();
+    }
+
+    function formatFileSize(bytes) {
+      if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+      if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function formatRelativeTime(timestamp) {
+      if (!timestamp) return "";
+      const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - timestamp));
+      if (diffSec < 60) return "just now";
+      if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+      if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+      if (diffSec < 86400 * 7) return `${Math.floor(diffSec / 86400)}d ago`;
+      return new Date(timestamp * 1000).toLocaleDateString();
+    }
+
+    function formatFileFolder(filePath) {
+      if (!filePath) return "";
+      const idx = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
+      return idx > 0 ? filePath.slice(0, idx) : "";
+    }
+
+    async function openProgramFile(itemType, itemId, filePath) {
+      try {
+        await api("/api/program-files/open", {
+          method: "POST",
+          body: JSON.stringify({ item_type: itemType, item_id: itemId, path: filePath }),
+        });
+        toast(`Opened ${filePath.split(/[\\/]/).pop()}`);
+      } catch (e) {
+        toast(`Failed to open file: ${e.message}`);
+      }
+    }
+
     function renderSoftwareList() {
       const el = document.getElementById("softwareList");
       const agent = selectedAgent();
@@ -1365,6 +1534,10 @@
             : `<span class="badge">Disabled</span>`;
         }
 
+        const files = getFilesForItem(it.type, it.id);
+        const filesKey = `${it.type}:${it.id}`;
+        const isExpanded = state.expandedFiles.has(filesKey);
+
         return `
           <div class="software-card ${assigned ? "assigned" : ""}">
             <div class="software-card-top">
@@ -1395,6 +1568,31 @@
               ${it.type === "server" && it.status === "connected" ? `<button class="btn-sm" onclick="openToolsModal('${esc(it.id)}')">Tools</button>` : ""}
               ${it.canLaunch ? `<button class="btn-sm" onclick="launchItem('${it.type}','${esc(it.id)}')">Launch</button>` : ""}
               <button class="btn-sm" onclick="openEditItemModal('${it.type}','${esc(it.id)}')">Edit</button>
+            </div>
+            <div class="software-files">
+              <button type="button" class="software-files-toggle ${isExpanded ? "expanded" : ""}" aria-expanded="${isExpanded}" onclick="toggleCardFiles('${esc(filesKey)}')">
+                <span class="software-files-label">
+                  <span class="software-files-chevron">▶</span>
+                  <span>Created files</span>
+                </span>
+                <span class="badge">${files.length}</span>
+              </button>
+              ${isExpanded ? (
+                files.length
+                  ? `<div class="software-files-list">${files.map(f => {
+                      const folder = formatFileFolder(f.path);
+                      return `
+                      <button type="button" class="software-file-item" title="${esc(f.path)}" onclick="openProgramFile('${it.type}','${esc(it.id)}','${esc(f.path.replace(/\\/g, "\\\\"))}')">
+                        <div class="software-file-row">
+                          <span class="software-file-name">${esc(f.name)}</span>
+                          <span class="software-file-meta">${esc(formatRelativeTime(f.timestamp))} • ${esc(formatFileSize(f.size_bytes))}</span>
+                        </div>
+                        ${folder ? `<div class="software-file-folder">${esc(folder)}</div>` : ""}
+                      </button>
+                    `;
+                    }).join("")}</div>`
+                  : `<div class="software-files-empty">No created files found yet.</div>`
+              ) : ""}
             </div>
           </div>
         `;
