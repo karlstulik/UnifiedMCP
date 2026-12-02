@@ -1,108 +1,76 @@
 # Unified MCP Server
 
-A unified Model Context Protocol (MCP) server built with the official **Python MCP SDK**, paired with a local **Web UI dashboard** for managing downstream MCP servers.
+**Unified MCP Server** combines multiple Model Context Protocol (MCP) servers into one. Instead of configuring every MCP server separately in each AI app (Claude Desktop, Cursor, IDEs, etc.), you add your servers once here and point your AI clients to a single endpoint.
 
-## Features
+It includes a local **Web UI** and an optional **Windows desktop/tray app** to manage your servers, toggle them on or off, and inspect their tools and errors.
 
-- **Unified MCP Proxy**: Aggregates tools, resources, and prompts from multiple downstream MCP servers (`stdio`, `streamable_http`, and `sse`) behind a single MCP endpoint.
-- **Namespace Isolation**: Tools and prompts are automatically namespaced as `<server_id>__<name>` to prevent naming collisions across servers.
-- **Dual Transport Support**:
-  - **HTTP mode** (default): Exposes Streamable HTTP (`/mcp`), legacy SSE (`/sse`), and the Web UI (`/`) on one port.
-  - **stdio mode**: Exposes the unified MCP server over `stdin`/`stdout` while serving the Web UI on a local port in the background.
-- **Web UI Dashboard**: Add, edit, delete, enable/disable, and reconnect downstream MCP servers, inspect connection errors, and browse discovered tools, resources, and prompts.
-- **Persistent Configuration**: Saves downstream server definitions to a JSON file (`mcp_servers.json` by default).
+## What It Does
+
+- **One Endpoint for All Servers**: Aggregates tools, resources, and prompts from multiple downstream MCP servers (`stdio`, `streamable_http`, and `sse`).
+- **Prevents Name Collisions**: Automatically namespaces tools and prompts as `<server_id>__<name>`.
+- **Visual Management**: Add, edit, enable/disable, and reconnect servers from the dashboard, with configuration saved to `mcp_servers.json`.
+- **Flexible Transports**: Supports Streamable HTTP (`/mcp`), legacy SSE (`/sse`), and `stdio`.
 
 ## Quick Start
 
-### 1. Install dependencies
+### 1. Install
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
-### 2. Run as a Native Desktop App (with System Tray)
+### 2. Run
 
-Launch the native desktop window with system tray support (minimizing or closing the window keeps the server running in the tray for quick access):
+**Native Desktop App (with System Tray):**
 
 ```powershell
 .\.venv\Scripts\unified-mcp-app.exe
 ```
 
-Or via the CLI:
+Or via CLI: `.\.venv\Scripts\unified-mcp --native` (add `--minimized` to start in the tray, or use `--tray-only` to open the dashboard in your browser).
 
-```powershell
-.\.venv\Scripts\unified-mcp --native
-.\.venv\Scripts\unified-mcp --native --minimized   # start directly in the system tray
-.\.venv\Scripts\unified-mcp --tray-only            # tray icon only, opens dashboard in browser
-```
-
-### 3. Run in HTTP mode (Streamable HTTP + SSE + Web UI)
+**HTTP Mode (Streamable HTTP + SSE + Web UI):**
 
 ```powershell
 .\.venv\Scripts\unified-mcp --transport http --host 127.0.0.1 --port 8000
 ```
 
-- **Web UI**: `http://127.0.0.1:8000/`
-- **Streamable HTTP MCP**: `http://127.0.0.1:8000/mcp`
-- **Legacy SSE MCP**: `http://127.0.0.1:8000/sse`
+- Web UI: `http://127.0.0.1:8000/`
+- Streamable HTTP: `http://127.0.0.1:8000/mcp`
+- Legacy SSE: `http://127.0.0.1:8000/sse`
 
-### 3. Run in stdio mode (with background Web UI)
+**stdio Mode (for local MCP clients, with background Web UI):**
 
 ```powershell
 .\.venv\Scripts\unified-mcp --transport stdio --port 8000
 ```
 
-Example MCP client configuration (e.g. Claude Desktop / Cursor / IDE):
+Example client config (e.g., Claude Desktop or Cursor):
 
 ```json
 {
   "mcpServers": {
     "unified": {
-      "command": "C:\\Users\\karls\\OneDrive\\Documents\\UnifiedMCP\\.venv\\Scripts\\unified-mcp.exe",
+      "command": "<path-to-repo>\\.venv\\Scripts\\unified-mcp.exe",
       "args": ["--transport", "stdio", "--port", "8000"]
     }
   }
 }
 ```
 
-## Running Tests
+## Tests & Building
+
+Run tests:
 
 ```powershell
 .\.venv\Scripts\pytest
 ```
 
-## Building an Executable (`.exe`)
-
-This repository includes a preconfigured PyInstaller spec (`UnifiedMCP.spec`) for packaging `UnifiedMCP.pyw` as a Windows desktop application.
-
-### 1. Install PyInstaller (if not already installed)
+Build the Windows `.exe` (`dist\UnifiedMCP\UnifiedMCP.exe`) and installer (`dist\UnifiedMCP-Setup-<version>.exe`) using [`scripts/build.py`](scripts/build.py) (requires `pyinstaller` and Inno Setup):
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe scripts/build.py
 ```
 
-### 2. Build using the spec file (one-folder, recommended)
-
-```powershell
-.\.venv\Scripts\pyinstaller.exe UnifiedMCP.spec --clean --noconfirm
-```
-
-- **Output**: `dist\UnifiedMCP\UnifiedMCP.exe` (alongside its `_internal` directory).
-- Bundles `src/unified_mcp/static` along with `uvicorn`, `webview`, and `pystray` in windowed mode (`console=False`).
-
-### 3. Optional: Build a single-file `.exe` (`--onefile`)
-
-If you prefer a single standalone executable instead of a folder build:
-
-```powershell
-.\.venv\Scripts\pyinstaller.exe --onefile --windowed --name UnifiedMCP `
-  --paths src `
-  --add-data "src/unified_mcp/static;unified_mcp/static" `
-  --collect-all uvicorn --collect-all webview --collect-all pystray `
-  --exclude-module mcp.cli `
-  UnifiedMCP.pyw
-```
-
-- **Output**: `dist\UnifiedMCP.exe`.
-- Note: `mcp_servers.json` is not bundled into the executable; keep or create it alongside the `.exe` if needed.
+Pass `--bump patch|minor|major` or `--version X.Y.Z` to update the version, or `--skip-installer` to build only the portable bundle.

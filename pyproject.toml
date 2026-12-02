@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "unified-mcp"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A unified MCP server and web management dashboard built with the Python MCP SDK."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,6 +30,9 @@ unified-mcp = "unified_mcp.cli:main"
 
 [project.gui-scripts]
 unified-mcp-app = "unified_mcp.desktop:main"
+
+[tool.hatch.version]
+path = "src/unified_mcp/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/unified_mcp"]

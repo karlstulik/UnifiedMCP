@@ -8,6 +8,7 @@ from pathlib import Path
 
 import uvicorn
 
+from unified_mcp import __version__
 from unified_mcp.config_store import ConfigStore
 from unified_mcp.manager import MCPServerManager
 from unified_mcp.unified_server import create_unified_mcp_server, run_stdio
@@ -20,6 +21,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="unified-mcp",
         description="Unified MCP Server with a Web UI for managing downstream MCP servers.",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
         "--transport",
