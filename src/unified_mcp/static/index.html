@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Unified MCP Server</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-2: #182032;
+      --border: #253047;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --primary: #4f8cff;
+      --primary-hover: #3b7bff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --radius: 10px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #4f8cff, #7c3aed);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 18px;
+      color: #fff;
+      box-shadow: 0 4px 16px rgba(79, 140, 255, 0.3);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand .sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 8px 14px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+
+    button:hover { background: #202a40; border-color: #354466; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+    .btn-danger {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.35);
+      background: rgba(239, 68, 68, 0.1);
+    }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.2); border-color: rgba(239, 68, 68, 0.55); }
+
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    .endpoints-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+
+    .endpoint-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+    }
+
+    .endpoint-chip .label { color: var(--muted); font-weight: 600; }
+    .endpoint-chip code { font-family: var(--mono); color: #93c5fd; }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+
+    .stat-card .stat-label {
+      font-size: 12px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .stat-card .stat-value {
+      font-size: 26px;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .section-header h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .server-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .server-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      transition: border-color 0.15s;
+    }
+
+    .server-card:hover { border-color: #334366; }
+
+    .server-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .server-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .server-name {
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .server-id {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface-2);
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+
+    .badge-dot { width: 7px; height: 7px; border-radius: 50%; }
+    .status-connected { background: rgba(34, 197, 94, 0.14); color: #86efac; }
+    .status-connected .badge-dot { background: var(--success); }
+    .status-connecting { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
+    .status-connecting .badge-dot { background: var(--warning); }
+    .status-error { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+    .status-error .badge-dot { background: var(--danger); }
+    .status-disabled, .status-disconnected { background: rgba(139, 155, 180, 0.15); color: var(--muted); }
+    .status-disabled .badge-dot, .status-disconnected .badge-dot { background: var(--muted); }
+
+    .transport-badge {
+      background: rgba(79, 140, 255, 0.14);
+      color: #93c5fd;
+    }
+
+    .server-meta {
+      margin-top: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .server-meta code {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #cbd5e1;
+      background: var(--bg);
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      word-break: break-all;
+    }
+
+    .server-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .error-box {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.1);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      color: #fca5a5;
+      font-size: 12px;
+      font-family: var(--mono);
+      word-break: break-word;
+    }
+
+    /* Toggle switch */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 38px;
+      height: 22px;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: #2b3752;
+      transition: 0.2s;
+      border-radius: 22px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 16px;
+      width: 16px;
+      left: 3px;
+      bottom: 3px;
+      background: #fff;
+      transition: 0.2s;
+      border-radius: 50%;
+    }
+    input:checked + .slider { background: var(--primary); }
+    input:checked + .slider:before { transform: translateX(16px); }
+
+    details.capabilities {
+      margin-top: 12px;
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+
+    details.capabilities summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      user-select: none;
+    }
+
+    details.capabilities summary:hover { color: var(--text); }
+
+    .cap-grid {
+      margin-top: 10px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .cap-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+    }
+
+    .cap-item .cap-name {
+      font-family: var(--mono);
+      color: #93c5fd;
+      font-weight: 600;
+    }
+
+    .cap-item .cap-desc {
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 54px 20px;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      color: var(--muted);
+    }
+
+    .empty-state h3 { margin: 0 0 8px; color: var(--text); font-size: 16px; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 7, 13, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      width: 100%;
+      max-width: 560px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+
+    .modal h3 { margin: 0 0 16px; font-size: 18px; }
+
+    .form-grid {
+      display: grid;
+      gap: 14px;
+    }
+
+    .form-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    input[type="text"], input[type="url"], select, textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 9px 11px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+
+    textarea {
+      font-family: var(--mono);
+      font-size: 12px;
+      min-height: 74px;
+      resize: vertical;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .form-error {
+      color: #fca5a5;
+      font-size: 12px;
+      display: none;
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.2s, transform 0.2s;
+      pointer-events: none;
+      z-index: 200;
+    }
+
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo">U</div>
+        <div>
+          <h1>Unified MCP Server</h1>
+          <div class="sub" id="subtitle">Loading server info…</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="refreshBtn" onclick="loadAll()">Refresh</button>
+        <button class="btn-primary" onclick="openAddModal()">+ Add MCP Server</button>
+      </div>
+    </header>
+
+    <div class="endpoints-bar" id="endpointsBar"></div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">MCP Servers</div>
+        <div class="stat-value" id="statServers">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Connected</div>
+        <div class="stat-value" id="statConnected">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Unified Tools</div>
+        <div class="stat-value" id="statTools">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Resources</div>
+        <div class="stat-value" id="statResources">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Prompts</div>
+        <div class="stat-value" id="statPrompts">0</div>
+      </div>
+    </div>
+
+    <div class="section-header">
+      <h2>Downstream MCP Servers</h2>
+    </div>
+    <div id="serverList" class="server-list"></div>
+  </div>
+
+  <!-- Add / Edit Modal -->
+  <div id="modalBackdrop" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="modalTitle">Add MCP Server</h3>
+      <form id="serverForm" class="form-grid" onsubmit="handleFormSubmit(event)">
+        <div class="form-row-2">
+          <label class="field">
+            Display Name *
+            <input type="text" id="fieldName" required placeholder="e.g. Filesystem" oninput="autoSlug()" />
+          </label>
+          <label class="field">
+            Server ID (namespace) *
+            <input type="text" id="fieldId" required placeholder="e.g. filesystem" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]*" />
+          </label>
+        </div>
+
+        <div class="form-row-2">
+          <label class="field">
+            Transport *
+            <select id="fieldTransport" onchange="toggleTransportFields()">
+              <option value="stdio">stdio (local process)</option>
+              <option value="streamable_http">streamable_http (remote URL)</option>
+              <option value="sse">sse (legacy HTTP SSE)</option>
+            </select>
+          </label>
+          <label class="field">
+            Description
+            <input type="text" id="fieldDescription" placeholder="Optional description" />
+          </label>
+        </div>
+
+        <div id="stdioFields" class="form-grid">
+          <label class="field">
+            Command *
+            <input type="text" id="fieldCommand" placeholder="e.g. npx, uvx, python" />
+          </label>
+          <label class="field">
+            Arguments (one per line)
+            <textarea id="fieldArgs" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\Users\me\docs"></textarea>
+          </label>
+          <label class="field">
+            Working Directory (optional)
+            <input type="text" id="fieldCwd" placeholder="Optional working directory path" />
+          </label>
+          <label class="field">
+            Environment Variables (KEY=VALUE, one per line)
+            <textarea id="fieldEnv" placeholder="API_KEY=your-secret-key"></textarea>
+          </label>
+        </div>
+
+        <div id="httpFields" class="form-grid" style="display:none;">
+          <label class="field">
+            Server URL *
+            <input type="url" id="fieldUrl" placeholder="http://localhost:8080/mcp" />
+          </label>
+          <label class="field">
+            HTTP Headers (Header: Value, one per line)
+            <textarea id="fieldHeaders" placeholder="Authorization: Bearer ..."></textarea>
+          </label>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="fieldEnabled" checked />
+          Enable and connect immediately
+        </label>
+
+        <div id="formError" class="form-error"></div>
+
+        <div class="modal-footer">
+          <button type="button" onclick="closeModal()">Cancel</button>
+          <button type="submit" id="submitBtn" class="btn-primary">Save Server</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let serversCache = [];
+    let editingId = null;
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options,
+      });
+      if (res.status === 204) return null;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Request failed (${res.status})`);
+      }
+      return data;
+    }
+
+    async function copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(`Copied: ${text}`);
+      } catch {
+        showToast(text);
+      }
+    }
+
+    async function loadAll() {
+      try {
+        const [info, servers] = await Promise.all([api('/api/info'), api('/api/servers')]);
+        serversCache = servers;
+        renderInfo(info);
+        renderServers(servers);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function renderInfo(info) {
+      document.getElementById('subtitle').textContent =
+        `v${info.version} · Mode: ${info.transport_mode} · Config: ${info.config_path}`;
+
+      document.getElementById('statServers').textContent = info.stats.total_servers;
+      document.getElementById('statConnected').textContent = info.stats.connected_servers;
+      document.getElementById('statTools').textContent = info.stats.total_tools;
+      document.getElementById('statResources').textContent = info.stats.total_resources;
+      document.getElementById('statPrompts').textContent = info.stats.total_prompts;
+
+      const bar = document.getElementById('endpointsBar');
+      const origin = window.location.origin;
+      const chips = [];
+      if (info.mcp_endpoints.streamable_http) {
+        const url = origin + info.mcp_endpoints.streamable_http;
+        chips.push(`
+          <div class="endpoint-chip">
+            <span class="label">Streamable HTTP</span>
+            <code>${escapeHtml(url)}</code>
+            <button class="btn-sm" onclick="copyText('${escapeHtml(url)}')">Copy</button>
+          </div>
+        `);
+      }
+      if (info.mcp_endpoints.sse) {
+        const url = origin + info.mcp_endpoints.sse;
+        chips.push(`
+          <div class="endpoint-chip">
+            <span class="label">Legacy SSE</span>
+            <code>${escapeHtml(url)}</code>
+            <button class="btn-sm" onclick="copyText('${escapeHtml(url)}')">Copy</button>
+          </div>
+        `);
+      }
+      if (!chips.length) {
+        chips.push(`
+          <div class="endpoint-chip">
+            <span class="label">MCP Transport</span>
+            <code>stdio (active on parent process)</code>
+          </div>
+        `);
+      }
+      bar.innerHTML = chips.join('');
+    }
+
+    function renderServers(servers) {
+      const list = document.getElementById('serverList');
+      if (!servers.length) {
+        list.innerHTML = `
+          <div class="empty-state">
+            <h3>No downstream MCP servers configured yet</h3>
+            <p>Add a stdio, Streamable HTTP, or SSE MCP server to expose its tools through the unified endpoint.</p>
+            <button class="btn-primary" onclick="openAddModal()">+ Add Your First MCP Server</button>
+          </div>
+        `;
+        return;
+      }
+
+      list.innerHTML = servers.map(s => {
+        const cfg = s.config;
+        const target = cfg.transport === 'stdio'
+          ? [cfg.command, ...(cfg.args || [])].filter(Boolean).join(' ')
+          : (cfg.url || '');
+
+        const capCount = s.tools.length + s.resources.length + s.prompts.length;
+
+        return `
+          <div class="server-card">
+            <div class="server-top">
+              <div class="server-title-row">
+                <span class="server-name">${escapeHtml(cfg.name)}</span>
+                <span class="server-id">${escapeHtml(cfg.id)}</span>
+                <span class="badge status-${escapeHtml(s.status)}">
+                  <span class="badge-dot"></span>${escapeHtml(s.status)}
+                </span>
+                <span class="badge transport-badge">${escapeHtml(cfg.transport)}</span>
+              </div>
+              <div class="server-actions">
+                <label class="switch" title="${cfg.enabled ? 'Disable server' : 'Enable server'}">
+                  <input type="checkbox" ${cfg.enabled ? 'checked' : ''} onchange="toggleServer('${escapeHtml(cfg.id)}', this.checked)" />
+                  <span class="slider"></span>
+                </label>
+                <button class="btn-sm" onclick="reconnectServer('${escapeHtml(cfg.id)}')" ${cfg.enabled ? '' : 'disabled'}>Reconnect</button>
+                <button class="btn-sm" onclick="openEditModal('${escapeHtml(cfg.id)}')">Edit</button>
+                <button class="btn-sm btn-danger" onclick="deleteServer('${escapeHtml(cfg.id)}')">Delete</button>
+              </div>
+            </div>
+
+            <div class="server-meta">
+              <code>${escapeHtml(target)}</code>
+              ${cfg.description ? `<span>${escapeHtml(cfg.description)}</span>` : ''}
+            </div>
+
+            ${s.error ? `<div class="error-box">${escapeHtml(s.error)}</div>` : ''}
+
+            <details class="capabilities">
+              <summary>
+                Capabilities: ${s.tools.length} tools · ${s.resources.length} resources · ${s.prompts.length} prompts
+              </summary>
+              <div class="cap-grid">
+                ${capCount === 0 ? '<div class="cap-item"><span class="cap-desc">No capabilities discovered (server disconnected or exposes none).</span></div>' : ''}
+                ${s.tools.map(t => `
+                  <div class="cap-item">
+                    <div class="cap-name">Tool · ${escapeHtml(t.unified_name)}</div>
+                    ${t.description ? `<div class="cap-desc">${escapeHtml(t.description)}</div>` : ''}
+                  </div>
+                `).join('')}
+                ${s.resources.map(r => `
+                  <div class="cap-item">
+                    <div class="cap-name">Resource · ${escapeHtml(r.uri)}</div>
+                    ${r.description ? `<div class="cap-desc">${escapeHtml(r.description)}</div>` : ''}
+                  </div>
+                `).join('')}
+                ${s.prompts.map(p => `
+                  <div class="cap-item">
+                    <div class="cap-name">Prompt · ${escapeHtml(p.unified_name)}</div>
+                    ${p.description ? `<div class="cap-desc">${escapeHtml(p.description)}</div>` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            </details>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function autoSlug() {
+      if (editingId) return;
+      const name = document.getElementById('fieldName').value;
+      const slug = name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '');
+      document.getElementById('fieldId').value = slug;
+    }
+
+    function toggleTransportFields() {
+      const t = document.getElementById('fieldTransport').value;
+      document.getElementById('stdioFields').style.display = t === 'stdio' ? 'grid' : 'none';
+      document.getElementById('httpFields').style.display = t === 'stdio' ? 'none' : 'grid';
+    }
+
+    function openAddModal() {
+      editingId = null;
+      document.getElementById('modalTitle').textContent = 'Add MCP Server';
+      document.getElementById('serverForm').reset();
+      document.getElementById('fieldId').disabled = false;
+      document.getElementById('fieldEnabled').checked = true;
+      document.getElementById('formError').style.display = 'none';
+      toggleTransportFields();
+      document.getElementById('modalBackdrop').classList.add('open');
+    }
+
+    function openEditModal(serverId) {
+      const item = serversCache.find(s => s.config.id === serverId);
+      if (!item) return;
+      const cfg = item.config;
+      editingId = serverId;
+
+      document.getElementById('modalTitle').textContent = `Edit MCP Server (${serverId})`;
+      document.getElementById('fieldName').value = cfg.name;
+      document.getElementById('fieldId').value = cfg.id;
+      document.getElementById('fieldId').disabled = true;
+      document.getElementById('fieldTransport').value = cfg.transport;
+      document.getElementById('fieldDescription').value = cfg.description || '';
+      document.getElementById('fieldCommand').value = cfg.command || '';
+      document.getElementById('fieldArgs').value = (cfg.args || []).join('\n');
+      document.getElementById('fieldCwd').value = cfg.cwd || '';
+      document.getElementById('fieldEnv').value = Object.entries(cfg.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+      document.getElementById('fieldUrl').value = cfg.url || '';
+      document.getElementById('fieldHeaders').value = Object.entries(cfg.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+      document.getElementById('fieldEnabled').checked = cfg.enabled;
+      document.getElementById('formError').style.display = 'none';
+
+      toggleTransportFields();
+      document.getElementById('modalBackdrop').classList.add('open');
+    }
+
+    function closeModal() {
+      document.getElementById('modalBackdrop').classList.remove('open');
+    }
+
+    function parseKeyValueLines(text, sep) {
+      const obj = {};
+      for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line) continue;
+        const idx = line.indexOf(sep);
+        if (idx <= 0) continue;
+        const key = line.slice(0, idx).trim();
+        const val = line.slice(idx + sep.length).trim();
+        if (key) obj[key] = val;
+      }
+      return obj;
+    }
+
+    async function handleFormSubmit(e) {
+      e.preventDefault();
+      const errEl = document.getElementById('formError');
+      const btn = document.getElementById('submitBtn');
+      errEl.style.display = 'none';
+
+      const transport = document.getElementById('fieldTransport').value;
+      const payload = {
+        name: document.getElementById('fieldName').value.trim(),
+        transport,
+        description: document.getElementById('fieldDescription').value.trim(),
+        enabled: document.getElementById('fieldEnabled').checked,
+      };
+
+      if (!editingId) {
+        payload.id = document.getElementById('fieldId').value.trim();
+      }
+
+      if (transport === 'stdio') {
+        payload.command = document.getElementById('fieldCommand').value.trim();
+        payload.args = document.getElementById('fieldArgs').value
+          .split(/\r?\n/)
+          .map(s => s.trim())
+          .filter(Boolean);
+        payload.cwd = document.getElementById('fieldCwd').value.trim() || null;
+        payload.env = parseKeyValueLines(document.getElementById('fieldEnv').value, '=');
+        payload.url = null;
+        payload.headers = {};
+      } else {
+        payload.url = document.getElementById('fieldUrl').value.trim();
+        payload.headers = parseKeyValueLines(document.getElementById('fieldHeaders').value, ':');
+        payload.command = null;
+        payload.args = [];
+        payload.cwd = null;
+        payload.env = {};
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Saving…';
+      try {
+        if (editingId) {
+          await api(`/api/servers/${encodeURIComponent(editingId)}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          });
+          showToast(`Updated '${editingId}'`);
+        } else {
+          await api('/api/servers', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          showToast(`Added '${payload.id}'`);
+        }
+        closeModal();
+        await loadAll();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = 'block';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Save Server';
+      }
+    }
+
+    async function toggleServer(id, enabled) {
+      try {
+        await api(`/api/servers/${encodeURIComponent(id)}/toggle`, {
+          method: 'POST',
+          body: JSON.stringify({ enabled }),
+        });
+        showToast(`${enabled ? 'Enabled' : 'Disabled'} '${id}'`);
+        await loadAll();
+      } catch (err) {
+        showToast(err.message);
+        await loadAll();
+      }
+    }
+
+    async function reconnectServer(id) {
+      showToast(`Reconnecting '${id}'…`);
+      try {
+        await api(`/api/servers/${encodeURIComponent(id)}/reconnect`, { method: 'POST' });
+        showToast(`Reconnected '${id}'`);
+        await loadAll();
+      } catch (err) {
+        showToast(err.message);
+        await loadAll();
+      }
+    }
+
+    async function deleteServer(id) {
+      if (!confirm(`Delete downstream MCP server '${id}'?`)) return;
+      try {
+        await api(`/api/servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast(`Deleted '${id}'`);
+        await loadAll();
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    loadAll();
+  </script>
+</body>
+</html>
