@@ -341,7 +341,7 @@ class MCPServerManager:
         self.store.delete_server(server_id)
 
     def _resolve_server_program(
-        self, config: MCPServerConfig
+        self, config: ServerConfig
     ) -> tuple[str, list[str], str | None]:
         """Resolve the actual GUI/desktop program to open for an MCP server when possible."""
         if config.command:
@@ -797,7 +797,9 @@ class MCPServerManager:
             "command": cmd,
         }
 
-    def _is_server_allowed_for_client(self, server_id: str, client_id: str | None) -> bool:
+    def _is_allowed_for_client(
+        self, item_id: str, client_id: str | None, *, is_software: bool = False
+    ) -> bool:
         if client_id is None:
             return True
         tool = self.store.get_ai_tool(client_id)
@@ -805,17 +807,37 @@ class MCPServerManager:
             return False
         if tool.access_mode == "all":
             return True
-        return server_id in tool.allowed_servers
+        allowed = tool.allowed_software if is_software else tool.allowed_servers
+        return item_id in allowed
+
+    def _is_server_allowed_for_client(self, server_id: str, client_id: str | None) -> bool:
+        return self._is_allowed_for_client(server_id, client_id, is_software=False)
 
     def _is_software_allowed_for_client(self, app_id: str, client_id: str | None) -> bool:
-        if client_id is None:
-            return True
-        tool = self.store.get_ai_tool(client_id)
-        if tool is None or not tool.enabled:
-            return False
-        if tool.access_mode == "all":
-            return True
-        return app_id in tool.allowed_software
+        return self._is_allowed_for_client(app_id, client_id, is_software=True)
+
+    def _iter_connected_servers(
+        self, client_id: str | None = None
+    ) -> list[tuple[ServerConfig, _ManagedConnection]]:
+        connected: list[tuple[ServerConfig, _ManagedConnection]] = []
+        for config in self.store.list_servers():
+            if not config.enabled or not self._is_server_allowed_for_client(config.id, client_id):
+                continue
+            conn = self._connections.get(config.id)
+            if conn and conn.status == "connected":
+                connected.append((config, conn))
+        return connected
+
+    @staticmethod
+    def _text_result(text: str, *, is_error: bool = False) -> types.CallToolResult:
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text=text)],
+            is_error=is_error,
+        )
+
+    @classmethod
+    def _json_result(cls, payload: Any, *, is_error: bool = False) -> types.CallToolResult:
+        return cls._text_result(json.dumps(payload, indent=2), is_error=is_error)
 
     # ------------------------------------------------------------------
     # Unified MCP aggregation & routing
@@ -913,17 +935,12 @@ class MCPServerManager:
 
     def _get_flat_tools(self, client_id: str | None = None) -> list[types.Tool]:
         aggregated: list[types.Tool] = []
-        for config in self.store.list_servers():
-            if not config.enabled:
-                continue
-            if not self._is_server_allowed_for_client(config.id, client_id):
-                continue
-            conn = self._connections.get(config.id)
-            if not conn or conn.status != "connected":
-                continue
+        for config, conn in self._iter_connected_servers(client_id):
             for tool in conn.tools:
                 desc_prefix = f"[{config.name}] "
-                description = f"{desc_prefix}{tool.description}" if tool.description else desc_prefix.strip()
+                description = (
+                    f"{desc_prefix}{tool.description}" if tool.description else desc_prefix.strip()
+                )
                 aggregated.append(
                     types.Tool(
                         name=make_unified_name(config.id, tool.name),
@@ -965,23 +982,17 @@ class MCPServerManager:
         args = arguments or {}
 
         if unified_name == "unified__list_servers":
-            servers: list[dict[str, Any]] = []
-            for config in self.store.list_servers():
-                if not config.enabled or not self._is_server_allowed_for_client(config.id, client_id):
-                    continue
-                conn = self._connections.get(config.id)
-                if not conn or conn.status != "connected":
-                    continue
-                servers.append(
-                    {
-                        "id": config.id,
-                        "name": config.name,
-                        "description": config.description,
-                        "tool_count": len(conn.tools),
-                        "resource_count": len(conn.resources),
-                        "prompt_count": len(conn.prompts),
-                    }
-                )
+            servers = [
+                {
+                    "id": config.id,
+                    "name": config.name,
+                    "description": config.description,
+                    "tool_count": len(conn.tools),
+                    "resource_count": len(conn.resources),
+                    "prompt_count": len(conn.prompts),
+                }
+                for config, conn in self._iter_connected_servers(client_id)
+            ]
             software = [
                 {
                     "id": app.id,
@@ -992,15 +1003,7 @@ class MCPServerManager:
                 for app in self.store.list_software()
                 if app.enabled and self._is_software_allowed_for_client(app.id, client_id)
             ]
-            return types.CallToolResult(
-                content=[
-                    types.TextContent(
-                        type="text",
-                        text=json.dumps({"servers": servers, "software": software}, indent=2),
-                    )
-                ],
-                is_error=False,
-            )
+            return self._json_result({"servers": servers, "software": software})
 
         if unified_name == "unified__find_tools":
             query = str(args.get("query") or "").strip().lower()
@@ -1121,6 +1124,73 @@ class MCPServerManager:
             is_error=True,
         )
 
+    async def _call_software_tool(
+        self,
+        unified_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        client_id: str | None = None,
+    ) -> types.CallToolResult:
+        if unified_name == "software__list":
+            apps = [
+                a.model_dump(mode="json")
+                for a in self.store.list_software()
+                if a.enabled and self._is_software_allowed_for_client(a.id, client_id)
+            ]
+            return self._json_result(apps)
+
+        args_dict = arguments or {}
+        prefix_map = (
+            ("software__launch_", "launch"),
+            ("software__status_", "status"),
+            ("software__cli_", "cli"),
+            ("software__blender_python_", "blender_python"),
+        )
+        action = ""
+        app_id = ""
+        for prefix, act in prefix_map:
+            if unified_name.startswith(prefix):
+                action = act
+                app_id = unified_name[len(prefix) :]
+                break
+
+        if not action:
+            return self._text_result(f"Unknown software tool '{unified_name}'.", is_error=True)
+
+        if not self._is_software_allowed_for_client(app_id, client_id):
+            return self._text_result(
+                f"Software '{app_id}' is not enabled for this client.", is_error=True
+            )
+
+        try:
+            if action == "launch":
+                info = self.launch_software(
+                    app_id,
+                    extra_args=args_dict.get("args"),
+                    file_path=args_dict.get("file_path"),
+                )
+                return self._json_result(info)
+            if action == "status":
+                return self._json_result(self.check_software_running(app_id))
+            if action == "cli":
+                info = await asyncio.to_thread(
+                    self.run_software_cli,
+                    app_id,
+                    args_dict.get("args") or [],
+                    float(args_dict.get("timeout_seconds") or 60.0),
+                )
+                return self._json_result(info, is_error=info["exit_code"] != 0)
+            info = await asyncio.to_thread(
+                self.run_blender_python,
+                app_id,
+                str(args_dict.get("python_code") or ""),
+                args_dict.get("blend_file"),
+                float(args_dict.get("timeout_seconds") or 120.0),
+            )
+            return self._json_result(info, is_error=info["exit_code"] != 0)
+        except Exception as exc:
+            return self._text_result(str(exc), is_error=True)
+
     async def call_tool(
         self,
         unified_name: str,
@@ -1130,160 +1200,40 @@ class MCPServerManager:
     ) -> types.CallToolResult:
         if unified_name.startswith(f"unified{NAMESPACE_SEP}"):
             return await self._call_router_meta_tool(unified_name, arguments, client_id=client_id)
-        # Handle built-in local software tools
-        if unified_name == "software__list":
-            apps = [
-                a.model_dump(mode="json")
-                for a in self.store.list_software()
-                if a.enabled and self._is_software_allowed_for_client(a.id, client_id)
-            ]
-            return types.CallToolResult(
-                content=[types.TextContent(type="text", text=json.dumps(apps, indent=2))],
-                is_error=False,
-            )
-        if unified_name.startswith("software__launch_"):
-            app_id = unified_name[len("software__launch_") :]
-            if not self._is_software_allowed_for_client(app_id, client_id):
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=f"Software '{app_id}' is not enabled for this client.")],
-                    is_error=True,
-                )
-            args_dict = arguments or {}
-            try:
-                info = self.launch_software(
-                    app_id,
-                    extra_args=args_dict.get("args"),
-                    file_path=args_dict.get("file_path"),
-                )
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=json.dumps(info, indent=2))],
-                    is_error=False,
-                )
-            except Exception as exc:
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=str(exc))],
-                    is_error=True,
-                )
-        if unified_name.startswith("software__status_"):
-            app_id = unified_name[len("software__status_") :]
-            if not self._is_software_allowed_for_client(app_id, client_id):
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=f"Software '{app_id}' is not enabled for this client.")],
-                    is_error=True,
-                )
-            try:
-                info = self.check_software_running(app_id)
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=json.dumps(info, indent=2))],
-                    is_error=False,
-                )
-            except Exception as exc:
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=str(exc))],
-                    is_error=True,
-                )
-        if unified_name.startswith("software__cli_"):
-            app_id = unified_name[len("software__cli_") :]
-            if not self._is_software_allowed_for_client(app_id, client_id):
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=f"Software '{app_id}' is not enabled for this client.")],
-                    is_error=True,
-                )
-            args_dict = arguments or {}
-            try:
-                info = await asyncio.to_thread(
-                    self.run_software_cli,
-                    app_id,
-                    args_dict.get("args") or [],
-                    float(args_dict.get("timeout_seconds") or 60.0),
-                )
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=json.dumps(info, indent=2))],
-                    is_error=info["exit_code"] != 0,
-                )
-            except Exception as exc:
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=str(exc))],
-                    is_error=True,
-                )
-        if unified_name.startswith("software__blender_python_"):
-            app_id = unified_name[len("software__blender_python_") :]
-            if not self._is_software_allowed_for_client(app_id, client_id):
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=f"Software '{app_id}' is not enabled for this client.")],
-                    is_error=True,
-                )
-            args_dict = arguments or {}
-            try:
-                info = await asyncio.to_thread(
-                    self.run_blender_python,
-                    app_id,
-                    str(args_dict.get("python_code") or ""),
-                    args_dict.get("blend_file"),
-                    float(args_dict.get("timeout_seconds") or 120.0),
-                )
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=json.dumps(info, indent=2))],
-                    is_error=info["exit_code"] != 0,
-                )
-            except Exception as exc:
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text=str(exc))],
-                    is_error=True,
-                )
+        if unified_name.startswith("software__"):
+            return await self._call_software_tool(unified_name, arguments, client_id=client_id)
 
         try:
             server_id, tool_name = split_unified_name(unified_name)
         except ValueError as exc:
-            return types.CallToolResult(
-                content=[types.TextContent(type="text", text=str(exc))],
-                is_error=True,
-            )
+            return self._text_result(str(exc), is_error=True)
 
         if not self._is_server_allowed_for_client(server_id, client_id):
-            return types.CallToolResult(
-                content=[
-                    types.TextContent(
-                        type="text",
-                        text=f"Downstream MCP server '{server_id}' is not enabled for this client.",
-                    )
-                ],
+            return self._text_result(
+                f"Downstream MCP server '{server_id}' is not enabled for this client.",
                 is_error=True,
             )
 
         conn = self._connections.get(server_id)
         if not conn or conn.status != "connected" or not conn.session:
-            return types.CallToolResult(
-                content=[
-                    types.TextContent(
-                        type="text",
-                        text=f"Downstream MCP server '{server_id}' is not connected.",
-                    )
-                ],
+            return self._text_result(
+                f"Downstream MCP server '{server_id}' is not connected.",
                 is_error=True,
             )
 
         result = await conn.session.call_tool(tool_name, arguments or {})
         if isinstance(result, types.CallToolResult):
             return result
-        return types.CallToolResult(
-            content=[types.TextContent(type="text", text=str(result))],
-            is_error=False,
-        )
+        return self._text_result(str(result))
 
     def get_all_resources(self, client_id: str | None = None) -> list[types.Resource]:
         aggregated: list[types.Resource] = []
-        for config in self.store.list_servers():
-            if not config.enabled:
-                continue
-            if not self._is_server_allowed_for_client(config.id, client_id):
-                continue
-            conn = self._connections.get(config.id)
-            if not conn or conn.status != "connected":
-                continue
+        for config, conn in self._iter_connected_servers(client_id):
             for res in conn.resources:
                 desc_prefix = f"[{config.name}] "
-                description = f"{desc_prefix}{res.description}" if res.description else desc_prefix.strip()
+                description = (
+                    f"{desc_prefix}{res.description}" if res.description else desc_prefix.strip()
+                )
                 aggregated.append(
                     types.Resource(
                         uri=res.uri,
@@ -1300,15 +1250,8 @@ class MCPServerManager:
         self, uri: str, *, client_id: str | None = None
     ) -> types.ReadResourceResult:
         target_conn: _ManagedConnection | None = None
-        for config in self.store.list_servers():
-            if not config.enabled:
-                continue
-            if not self._is_server_allowed_for_client(config.id, client_id):
-                continue
-            conn = self._connections.get(config.id)
-            if not conn or conn.status != "connected" or not conn.session:
-                continue
-            if any(str(r.uri) == str(uri) for r in conn.resources):
+        for _, conn in self._iter_connected_servers(client_id):
+            if conn.session and any(str(r.uri) == str(uri) for r in conn.resources):
                 target_conn = conn
                 break
 
@@ -1322,17 +1265,14 @@ class MCPServerManager:
 
     def get_all_prompts(self, client_id: str | None = None) -> list[types.Prompt]:
         aggregated: list[types.Prompt] = []
-        for config in self.store.list_servers():
-            if not config.enabled:
-                continue
-            if not self._is_server_allowed_for_client(config.id, client_id):
-                continue
-            conn = self._connections.get(config.id)
-            if not conn or conn.status != "connected":
-                continue
+        for config, conn in self._iter_connected_servers(client_id):
             for prompt in conn.prompts:
                 desc_prefix = f"[{config.name}] "
-                description = f"{desc_prefix}{prompt.description}" if prompt.description else desc_prefix.strip()
+                description = (
+                    f"{desc_prefix}{prompt.description}"
+                    if prompt.description
+                    else desc_prefix.strip()
+                )
                 aggregated.append(
                     types.Prompt(
                         name=make_unified_name(config.id, prompt.name),

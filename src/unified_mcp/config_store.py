@@ -3,12 +3,17 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from typing import TypeVar
+
+from pydantic import BaseModel
 
 from unified_mcp.models import AIToolConfig, AppConfigFile, LocalSoftwareConfig, ServerConfig
 
+TModel = TypeVar("TModel", bound=BaseModel)
+
 
 class ConfigStore:
-    """Thread-safe JSON persistence for downstream MCP servers, local software, and AI tools."""
+    """Thread-safe JSON persistence for downstream MCP servers, local software, and AI agents."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path).resolve()
@@ -31,8 +36,7 @@ class ConfigStore:
                 self._software = {}
                 self._ai_tools = {}
                 return []
-            data = json.loads(raw)
-            parsed = AppConfigFile.model_validate(data)
+            parsed = AppConfigFile.model_validate(json.loads(raw))
             self._servers = {s.id: s for s in parsed.servers}
             self._software = {a.id: a for a in parsed.software}
             self._ai_tools = {t.id: t for t in parsed.ai_tools}
@@ -52,117 +56,103 @@ class ConfigStore:
         )
         tmp_path.replace(self.path)
 
-    def list_servers(self) -> list[ServerConfig]:
-        with self._lock:
-            return [s.model_copy(deep=True) for s in self._servers.values()]
+    # ------------------------------------------------------------------
+    # Generic CRUD helpers
+    # ------------------------------------------------------------------
 
-    def get_server(self, server_id: str) -> ServerConfig | None:
+    def _list(self, store: dict[str, TModel]) -> list[TModel]:
         with self._lock:
-            srv = self._servers.get(server_id)
-            return srv.model_copy(deep=True) if srv else None
+            return [item.model_copy(deep=True) for item in store.values()]
 
-    def add_server(self, config: ServerConfig) -> ServerConfig:
+    def _get(self, store: dict[str, TModel], item_id: str) -> TModel | None:
         with self._lock:
-            if config.id in self._servers:
-                raise ValueError(f"Server with id '{config.id}' already exists.")
-            self._servers[config.id] = config.model_copy(deep=True)
+            item = store.get(item_id)
+            return item.model_copy(deep=True) if item else None
+
+    def _add(self, store: dict[str, TModel], config: TModel, label: str) -> TModel:
+        item_id = getattr(config, "id")
+        with self._lock:
+            if item_id in store:
+                raise ValueError(f"{label} with id '{item_id}' already exists.")
+            store[item_id] = config.model_copy(deep=True)
             self._save_locked()
             return config.model_copy(deep=True)
 
-    def update_server(self, server_id: str, updated: ServerConfig) -> ServerConfig:
+    def _update(
+        self, store: dict[str, TModel], item_id: str, updated: TModel, label: str
+    ) -> TModel:
         with self._lock:
-            if server_id not in self._servers:
-                raise KeyError(f"Server '{server_id}' not found.")
-            if updated.id != server_id:
-                raise ValueError("Server id cannot be changed during update.")
-            self._servers[server_id] = updated.model_copy(deep=True)
+            if item_id not in store:
+                raise KeyError(f"{label} '{item_id}' not found.")
+            if getattr(updated, "id") != item_id:
+                raise ValueError(f"{label} id cannot be changed during update.")
+            store[item_id] = updated.model_copy(deep=True)
             self._save_locked()
             return updated.model_copy(deep=True)
 
-    def delete_server(self, server_id: str) -> ServerConfig:
+    def _delete(self, store: dict[str, TModel], item_id: str, label: str) -> TModel:
         with self._lock:
-            if server_id not in self._servers:
-                raise KeyError(f"Server '{server_id}' not found.")
-            removed = self._servers.pop(server_id)
+            if item_id not in store:
+                raise KeyError(f"{label} '{item_id}' not found.")
+            removed = store.pop(item_id)
             self._save_locked()
             return removed
 
     # ------------------------------------------------------------------
-    # Managed local computer software CRUD
+    # Downstream MCP servers
+    # ------------------------------------------------------------------
+
+    def list_servers(self) -> list[ServerConfig]:
+        return self._list(self._servers)
+
+    def get_server(self, server_id: str) -> ServerConfig | None:
+        return self._get(self._servers, server_id)
+
+    def add_server(self, config: ServerConfig) -> ServerConfig:
+        return self._add(self._servers, config, "Server")
+
+    def update_server(self, server_id: str, updated: ServerConfig) -> ServerConfig:
+        return self._update(self._servers, server_id, updated, "Server")
+
+    def delete_server(self, server_id: str) -> ServerConfig:
+        return self._delete(self._servers, server_id, "Server")
+
+    # ------------------------------------------------------------------
+    # Managed local computer software
     # ------------------------------------------------------------------
 
     def list_software(self) -> list[LocalSoftwareConfig]:
-        with self._lock:
-            return [a.model_copy(deep=True) for a in self._software.values()]
+        return self._list(self._software)
 
     def get_software(self, app_id: str) -> LocalSoftwareConfig | None:
-        with self._lock:
-            app = self._software.get(app_id)
-            return app.model_copy(deep=True) if app else None
+        return self._get(self._software, app_id)
 
     def add_software(self, config: LocalSoftwareConfig) -> LocalSoftwareConfig:
-        with self._lock:
-            if config.id in self._software:
-                raise ValueError(f"Software with id '{config.id}' already exists.")
-            self._software[config.id] = config.model_copy(deep=True)
-            self._save_locked()
-            return config.model_copy(deep=True)
+        return self._add(self._software, config, "Software")
 
     def update_software(
         self, app_id: str, updated: LocalSoftwareConfig
     ) -> LocalSoftwareConfig:
-        with self._lock:
-            if app_id not in self._software:
-                raise KeyError(f"Software '{app_id}' not found.")
-            if updated.id != app_id:
-                raise ValueError("Software id cannot be changed during update.")
-            self._software[app_id] = updated.model_copy(deep=True)
-            self._save_locked()
-            return updated.model_copy(deep=True)
+        return self._update(self._software, app_id, updated, "Software")
 
     def delete_software(self, app_id: str) -> LocalSoftwareConfig:
-        with self._lock:
-            if app_id not in self._software:
-                raise KeyError(f"Software '{app_id}' not found.")
-            removed = self._software.pop(app_id)
-            self._save_locked()
-            return removed
+        return self._delete(self._software, app_id, "Software")
 
     # ------------------------------------------------------------------
-    # Managed AI coding tools CRUD
+    # Managed AI agents
     # ------------------------------------------------------------------
 
     def list_ai_tools(self) -> list[AIToolConfig]:
-        with self._lock:
-            return [t.model_copy(deep=True) for t in self._ai_tools.values()]
+        return self._list(self._ai_tools)
 
     def get_ai_tool(self, tool_id: str) -> AIToolConfig | None:
-        with self._lock:
-            tool = self._ai_tools.get(tool_id)
-            return tool.model_copy(deep=True) if tool else None
+        return self._get(self._ai_tools, tool_id)
 
     def add_ai_tool(self, config: AIToolConfig) -> AIToolConfig:
-        with self._lock:
-            if config.id in self._ai_tools:
-                raise ValueError(f"AI tool with id '{config.id}' already exists.")
-            self._ai_tools[config.id] = config.model_copy(deep=True)
-            self._save_locked()
-            return config.model_copy(deep=True)
+        return self._add(self._ai_tools, config, "AI tool")
 
     def update_ai_tool(self, tool_id: str, updated: AIToolConfig) -> AIToolConfig:
-        with self._lock:
-            if tool_id not in self._ai_tools:
-                raise KeyError(f"AI tool '{tool_id}' not found.")
-            if updated.id != tool_id:
-                raise ValueError("AI tool id cannot be changed during update.")
-            self._ai_tools[tool_id] = updated.model_copy(deep=True)
-            self._save_locked()
-            return updated.model_copy(deep=True)
+        return self._update(self._ai_tools, tool_id, updated, "AI tool")
 
     def delete_ai_tool(self, tool_id: str) -> AIToolConfig:
-        with self._lock:
-            if tool_id not in self._ai_tools:
-                raise KeyError(f"AI tool '{tool_id}' not found.")
-            removed = self._ai_tools.pop(tool_id)
-            self._save_locked()
-            return removed
+        return self._delete(self._ai_tools, tool_id, "AI tool")

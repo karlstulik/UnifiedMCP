@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Awaitable, Callable, Literal, TypeVar
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
@@ -43,6 +43,7 @@ from unified_mcp.unified_server import current_client_id
 
 STATIC_DIR = Path(__file__).parent / "static"
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 
 class ToggleRequest(BaseModel):
@@ -62,13 +63,28 @@ class BulkAIToolImportRequest(BaseModel):
 
 
 class SyncAIToolRequest(BaseModel):
-    transport: Literal["http", "stdio"] = "http"
+    transport: Literal["http", "stdio", "auto"] = "auto"
     base_url: str | None = None
 
 
 class LaunchExecutableRequest(BaseModel):
     executable: str
     name: str | None = None
+
+
+async def _call_api(fn: Callable[[], Awaitable[T] | T]) -> T:
+    """Execute a manager operation and map domain exceptions to HTTP status codes."""
+    try:
+        result = fn()
+        if hasattr(result, "__await__"):
+            return await result  # type: ignore[misc]
+        return result  # type: ignore[return-value]
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def create_web_app(
@@ -81,7 +97,9 @@ def create_web_app(
 ) -> FastAPI:
     """Create the FastAPI management UI + REST API, optionally mounting MCP endpoints."""
 
-    session_manager = StreamableHTTPSessionManager(app=mcp_server, stateless=False) if mount_mcp else None
+    session_manager = (
+        StreamableHTTPSessionManager(app=mcp_server, stateless=False) if mount_mcp else None
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -145,7 +163,7 @@ def create_web_app(
         return FileResponse(STATIC_DIR / "index.html")
 
     # ------------------------------------------------------------------
-    # Management REST API
+    # Overview & Tools
     # ------------------------------------------------------------------
 
     @app.get("/api/info")
@@ -153,10 +171,6 @@ def create_web_app(
         states = manager.list_server_states()
         software = manager.list_software()
         ai_tools = manager.list_ai_tools()
-        connected = sum(1 for s in states if s.status == "connected")
-        total_tools = len(manager.get_all_tools())
-        total_resources = sum(len(s.resources) for s in states)
-        total_prompts = sum(len(s.prompts) for s in states)
         return {
             "version": __version__,
             "transport_mode": transport_mode,
@@ -168,14 +182,23 @@ def create_web_app(
             "stats": {
                 "total_ai_tools": len(ai_tools),
                 "total_servers": len(states),
-                "connected_servers": connected,
+                "connected_servers": sum(1 for s in states if s.status == "connected"),
                 "total_software": len(software),
                 "enabled_software": sum(1 for a in software if a.enabled),
-                "total_tools": total_tools,
-                "total_resources": total_resources,
-                "total_prompts": total_prompts,
+                "total_tools": len(manager.get_all_tools()),
+                "total_resources": sum(len(s.resources) for s in states),
+                "total_prompts": sum(len(s.prompts) for s in states),
             },
         }
+
+    @app.get("/api/tools")
+    async def list_aggregated_tools() -> JSONResponse:
+        tools = [t.model_dump(mode="json", by_alias=True) for t in manager.get_all_tools()]
+        return JSONResponse(content={"tools": tools})
+
+    # ------------------------------------------------------------------
+    # Downstream MCP Servers
+    # ------------------------------------------------------------------
 
     @app.get("/api/servers", response_model=list[ServerStateResponse])
     async def list_servers() -> list[ServerStateResponse]:
@@ -183,82 +206,53 @@ def create_web_app(
 
     @app.get("/api/servers/{server_id}", response_model=ServerStateResponse)
     async def get_server(server_id: str) -> ServerStateResponse:
-        try:
-            return manager.get_server_state(server_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return await _call_api(lambda: manager.get_server_state(server_id))
 
     @app.post("/api/servers", response_model=ServerStateResponse, status_code=201)
     async def create_server(payload: ServerCreateRequest, request: Request) -> ServerStateResponse:
-        try:
-            state = await manager.create_server(payload)
-            if manager.store.get_software(state.config.id) is not None:
-                manager.delete_software(state.config.id)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
-            return state
-        except (ValueError, ValidationError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        state = await _call_api(lambda: manager.create_server(payload))
+        if manager.store.get_software(state.config.id) is not None:
+            manager.delete_software(state.config.id)
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
+        return state
 
     @app.put("/api/servers/{server_id}", response_model=ServerStateResponse)
     async def update_server(
         server_id: str, payload: ServerUpdateRequest, request: Request
     ) -> ServerStateResponse:
-        try:
-            state = await manager.update_server(server_id, payload)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
-            return state
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except (ValueError, ValidationError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        state = await _call_api(lambda: manager.update_server(server_id, payload))
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
+        return state
 
     @app.delete("/api/servers/{server_id}", status_code=204)
     async def delete_server(server_id: str, request: Request) -> Response:
-        try:
-            await manager.delete_server(server_id)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        await _call_api(lambda: manager.delete_server(server_id))
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
         return Response(status_code=204)
 
     @app.post("/api/servers/{server_id}/toggle", response_model=ServerStateResponse)
     async def toggle_server(
         server_id: str, payload: ToggleRequest, request: Request
     ) -> ServerStateResponse:
-        try:
-            state = await manager.set_enabled(server_id, payload.enabled)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
-            return state
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        state = await _call_api(lambda: manager.set_enabled(server_id, payload.enabled))
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
+        return state
 
     @app.post("/api/servers/{server_id}/reconnect", response_model=ServerStateResponse)
     async def reconnect_server(server_id: str) -> ServerStateResponse:
-        try:
-            return await manager.reconnect_server(server_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return await _call_api(lambda: manager.reconnect_server(server_id))
 
     @app.post("/api/servers/{server_id}/refresh", response_model=ServerStateResponse)
     async def refresh_server(server_id: str) -> ServerStateResponse:
-        try:
-            return await manager.refresh_server(server_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return await _call_api(lambda: manager.refresh_server(server_id))
 
     @app.post("/api/servers/{server_id}/launch")
     async def launch_server(server_id: str) -> dict[str, Any]:
-        try:
-            return manager.launch_server(server_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _call_api(lambda: manager.launch_server(server_id))
 
-    @app.get("/api/tools")
-    async def list_aggregated_tools() -> JSONResponse:
-        tools = [t.model_dump(mode="json", by_alias=True) for t in manager.get_all_tools()]
-        return JSONResponse(content={"tools": tools})
+    # ------------------------------------------------------------------
+    # Auto-Detection & Import
+    # ------------------------------------------------------------------
 
     @app.get("/api/detect", response_model=AutoDetectResponse)
     async def auto_detect() -> AutoDetectResponse:
@@ -300,15 +294,12 @@ def create_web_app(
         exe = payload.executable.strip()
         if not exe:
             raise HTTPException(status_code=400, detail="Executable path must be non-empty.")
-        try:
-            pid, cmd = manager._launch_detached(exe)
-            return {
-                "name": (payload.name or Path(exe).name).strip(),
-                "pid": pid,
-                "command": cmd,
-            }
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        pid, cmd = await _call_api(lambda: manager._launch_detached(exe))
+        return {
+            "name": (payload.name or Path(exe).name).strip(),
+            "pid": pid,
+            "command": cmd,
+        }
 
     # ------------------------------------------------------------------
     # Managed Local Computer Software API
@@ -322,57 +313,38 @@ def create_web_app(
     async def create_software(
         payload: LocalSoftwareCreateRequest, request: Request
     ) -> LocalSoftwareConfig:
-        try:
-            created = manager.create_software(payload)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
-            return created
-        except (ValueError, ValidationError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        created = await _call_api(lambda: manager.create_software(payload))
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
+        return created
 
     @app.put("/api/software/{app_id}", response_model=LocalSoftwareConfig)
     async def update_software(
         app_id: str, payload: LocalSoftwareUpdateRequest, request: Request
     ) -> LocalSoftwareConfig:
-        try:
-            updated = manager.update_software(app_id, payload)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
-            return updated
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except (ValueError, ValidationError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        updated = await _call_api(lambda: manager.update_software(app_id, payload))
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
+        return updated
 
     @app.delete("/api/software/{app_id}", status_code=204)
     async def delete_software(app_id: str, request: Request) -> Response:
-        try:
-            manager.delete_software(app_id)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        await _call_api(lambda: manager.delete_software(app_id))
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
         return Response(status_code=204)
 
     @app.post("/api/software/{app_id}/toggle", response_model=LocalSoftwareConfig)
     async def toggle_software(
         app_id: str, payload: ToggleRequest, request: Request
     ) -> LocalSoftwareConfig:
-        try:
-            updated = manager.set_software_enabled(app_id, payload.enabled)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
-            return updated
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        updated = await _call_api(lambda: manager.set_software_enabled(app_id, payload.enabled))
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"))
+        return updated
 
     @app.post("/api/software/{app_id}/launch")
     async def launch_software(app_id: str) -> dict[str, Any]:
-        try:
-            return manager.launch_software(app_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _call_api(lambda: manager.launch_software(app_id))
 
     # ------------------------------------------------------------------
-    # AI Coding Tools API
+    # AI Agents API
     # ------------------------------------------------------------------
 
     @app.get("/api/ai-tools", response_model=list[AIToolConfig])
@@ -404,39 +376,28 @@ def create_web_app(
     async def auto_register_ai_tools() -> dict[str, Any]:
         existing_ids = {t.id for t in manager.list_ai_tools()}
         detected = detect_installed_ai_tools(existing_tool_ids=existing_ids)
-        added: list[dict[str, Any]] = []
-        for item in detected:
-            if not item.already_added:
-                cfg = manager.create_ai_tool(item.to_create_request())
-                added.append(cfg.model_dump(mode="json"))
+        added = [
+            manager.create_ai_tool(item.to_create_request()).model_dump(mode="json")
+            for item in detected
+            if not item.already_added
+        ]
         return {"added": added, "detected": [d.model_dump(mode="json") for d in detected]}
 
     @app.post("/api/ai-tools", response_model=AIToolConfig, status_code=201)
     async def create_ai_tool(payload: AIToolCreateRequest) -> AIToolConfig:
-        try:
-            return manager.create_ai_tool(payload)
-        except (ValueError, ValidationError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _call_api(lambda: manager.create_ai_tool(payload))
 
     @app.put("/api/ai-tools/{tool_id}", response_model=AIToolConfig)
     async def update_ai_tool(
         tool_id: str, payload: AIToolUpdateRequest, request: Request
     ) -> AIToolConfig:
-        try:
-            updated = manager.update_ai_tool(tool_id, payload)
-            await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"), [tool_id])
-            return updated
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except (ValueError, ValidationError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        updated = await _call_api(lambda: manager.update_ai_tool(tool_id, payload))
+        await _refresh_and_sync_ai_tools(str(request.base_url).rstrip("/"), [tool_id])
+        return updated
 
     @app.delete("/api/ai-tools/{tool_id}", status_code=204)
     async def delete_ai_tool(tool_id: str) -> Response:
-        try:
-            manager.delete_ai_tool(tool_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        await _call_api(lambda: manager.delete_ai_tool(tool_id))
         return Response(status_code=204)
 
     @app.get("/api/ai-tools/{tool_id}/snippet")
@@ -445,10 +406,7 @@ def create_web_app(
         request: Request,
         transport: Literal["http", "stdio"] = "http",
     ) -> dict[str, Any]:
-        try:
-            tool = manager.get_ai_tool(tool_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        tool = await _call_api(lambda: manager.get_ai_tool(tool_id))
         base_url = str(request.base_url).rstrip("/")
         snippet = build_ai_tool_config_snippet(
             tool,
@@ -470,43 +428,28 @@ def create_web_app(
         request: Request,
         payload: SyncAIToolRequest | None = None,
     ) -> dict[str, Any]:
-        try:
-            tool = manager.get_ai_tool(tool_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        tool = await _call_api(lambda: manager.get_ai_tool(tool_id))
         req_body = payload or SyncAIToolRequest()
         base_url = (req_body.base_url or str(request.base_url)).rstrip("/")
         await manager.refresh_client_catalog(tool_id)
-        try:
-            return sync_ai_tool_config(
+        return await _call_api(
+            lambda: sync_ai_tool_config(
                 tool,
                 manager.store.list_servers(),
                 manager.store.list_software(),
                 base_url=base_url,
                 transport=req_body.transport,
             )
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        )
 
     @app.get("/api/ai-tools/{tool_id}/config-file")
     async def get_ai_tool_config_file(tool_id: str) -> dict[str, Any]:
-        try:
-            tool = manager.get_ai_tool(tool_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        try:
-            return read_ai_tool_config_file(tool)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        tool = await _call_api(lambda: manager.get_ai_tool(tool_id))
+        return await _call_api(lambda: read_ai_tool_config_file(tool))
 
     @app.post("/api/ai-tools/{tool_id}/launch")
     async def launch_ai_tool(tool_id: str) -> dict[str, Any]:
-        try:
-            return manager.launch_ai_tool(tool_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _call_api(lambda: manager.launch_ai_tool(tool_id))
 
     # ------------------------------------------------------------------
     # MCP Transports (Streamable HTTP at /mcp + Legacy SSE at /sse)
@@ -521,9 +464,7 @@ def create_web_app(
 
             async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
                 path_params = scope.get("path_params") or {}
-                client_id = path_params.get("client_id")
-                if not client_id:
-                    client_id = Request(scope).query_params.get("client")
+                client_id = path_params.get("client_id") or Request(scope).query_params.get("client")
                 token = current_client_id.set(client_id)
                 try:
                     await self.inner_app(scope, receive, send)

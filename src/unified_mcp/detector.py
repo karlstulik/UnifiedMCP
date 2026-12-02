@@ -706,45 +706,63 @@ def _scan_windows_drive_software_dirs() -> list[tuple[str, str, str]]:
                 pass
 
     for app_dir, source_label in candidate_app_dirs:
-        exe = _find_primary_exe_in_dir(app_dir)
+        exe = _find_exe_in_dir(app_dir, prefer_non_cli=True)
         if exe:
             discovered.append((app_dir.name, exe, source_label))
 
     return discovered
 
 
-def _find_primary_exe_in_dir(app_dir: Path) -> str | None:
-    """Pick the main GUI/primary executable in an application folder (ignoring *-cli.exe helpers)."""
-    search_dirs = [app_dir]
-    bin_dir = app_dir / "bin"
-    if bin_dir.is_dir():
-        search_dirs.append(bin_dir)
+def _find_exe_in_dir(
+    app_dir: Path,
+    display_name: str | None = None,
+    *,
+    prefer_non_cli: bool = False,
+) -> str | None:
+    """Pick the main executable in an application folder."""
+    try:
+        if not app_dir.is_dir():
+            return None
+        search_dirs = [app_dir]
+        bin_dir = app_dir / "bin"
+        if bin_dir.is_dir():
+            search_dirs.append(bin_dir)
 
-    exes: list[Path] = []
-    for d in search_dirs:
-        try:
-            for p in d.iterdir():
-                if (
-                    p.is_file()
+        exes: list[Path] = []
+        for d in search_dirs:
+            try:
+                exes.extend(
+                    p
+                    for p in d.iterdir()
+                    if p.is_file()
                     and p.suffix.lower() == ".exe"
                     and not any(w in p.stem.lower() for w in _UNINSTALLER_WORDS)
-                ):
-                    exes.append(p)
-        except OSError:
-            continue
+                )
+            except OSError:
+                continue
+    except OSError:
+        return None
 
     if not exes:
         return None
 
-    # Prefer non-CLI main binary first (companion CLI is attached separately)
-    non_cli = [p for p in exes if not p.stem.lower().endswith("-cli")]
-    pool = non_cli if non_cli else exes
+    pool = [p for p in exes if not p.stem.lower().endswith("-cli")] if prefer_non_cli else exes
+    if not pool:
+        pool = exes
 
-    dir_slug = re.sub(r"[^a-z0-9]+", "", app_dir.name.lower())
-    for p in pool:
-        stem_slug = re.sub(r"[^a-z0-9]+", "", p.stem.lower())
-        if stem_slug == dir_slug or (dir_slug and dir_slug in stem_slug):
-            return str(p)
+    if display_name:
+        tokens = [t for t in re.split(r"[^a-z0-9]+", display_name.lower()) if len(t) >= 2]
+        for exe in pool:
+            stem = exe.stem.lower()
+            if any(tok in stem for tok in tokens):
+                return str(exe)
+    else:
+        dir_slug = re.sub(r"[^a-z0-9]+", "", app_dir.name.lower())
+        for exe in pool:
+            stem_slug = re.sub(r"[^a-z0-9]+", "", exe.stem.lower())
+            if stem_slug == dir_slug or (dir_slug and dir_slug in stem_slug):
+                return str(exe)
+
     return str(pool[0])
 
 
@@ -916,35 +934,7 @@ def _clean_exe_candidate(raw: str | None) -> str | None:
 def _find_exe_in_install_dir(install_dir: str | None, display_name: str) -> str | None:
     if not install_dir:
         return None
-    base = Path(str(install_dir).strip().strip('"'))
-    try:
-        if not base.is_dir():
-            return None
-        search_dirs = [base]
-        bin_dir = base / "bin"
-        if bin_dir.is_dir():
-            search_dirs.append(bin_dir)
-
-        exes: list[Path] = []
-        for d in search_dirs:
-            exes.extend(
-                p
-                for p in d.iterdir()
-                if p.is_file()
-                and p.suffix.lower() == ".exe"
-                and not any(w in p.stem.lower() for w in _UNINSTALLER_WORDS)
-            )
-    except OSError:
-        return None
-
-    if not exes:
-        return None
-    name_tokens = [t for t in re.split(r"[^a-z0-9]+", display_name.lower()) if len(t) >= 2]
-    for exe in exes:
-        stem = exe.stem.lower()
-        if any(tok in stem for tok in name_tokens):
-            return str(exe)
-    return str(exes[0])
+    return _find_exe_in_dir(Path(str(install_dir).strip().strip('"')), display_name)
 
 
 def _scan_windows_start_menu_shortcuts() -> list[tuple[str, str, str]]:

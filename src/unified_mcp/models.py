@@ -6,6 +6,24 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+_SLUG_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]*")
+
+
+def _validate_slug(value: str, label: str) -> str:
+    cleaned = value.strip()
+    if not _SLUG_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"{label} id must start with a letter or digit and contain only letters, digits, '-' or '_'."
+        )
+    return cleaned
+
+
+def _slugify_name(name: str, fallback: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name.strip().lower()).strip("-_")
+    if not slug or not slug[0].isalnum():
+        slug = f"{fallback}-{slug}" if slug else fallback
+    return slug[:64]
+
 
 class TransportType(str, Enum):
     STDIO = "stdio"
@@ -35,21 +53,15 @@ class ServerConfig(BaseModel):
     @field_validator("id")
     @classmethod
     def validate_id(cls, v: str) -> str:
-        cleaned = v.strip()
-        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", cleaned):
-            raise ValueError(
-                "Server id must start with a letter or digit and contain only letters, digits, '-' or '_'."
-            )
-        return cleaned
+        return _validate_slug(v, "Server")
 
     @model_validator(mode="after")
     def validate_transport_fields(self) -> "ServerConfig":
         if self.transport == TransportType.STDIO:
             if not self.command or not self.command.strip():
                 raise ValueError("stdio transport requires a non-empty 'command'.")
-        else:
-            if not self.url or not self.url.strip():
-                raise ValueError(f"{self.transport.value} transport requires a non-empty 'url'.")
+        elif not self.url or not self.url.strip():
+            raise ValueError(f"{self.transport.value} transport requires a non-empty 'url'.")
         return self
 
 
@@ -69,12 +81,8 @@ class ServerCreateRequest(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
 
     def to_server_config(self) -> ServerConfig:
-        server_id = self.id
-        if not server_id:
-            slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", self.name.strip().lower()).strip("-_")
-            server_id = slug or "server"
         return ServerConfig(
-            id=server_id,
+            id=self.id or _slugify_name(self.name, "server"),
             name=self.name.strip(),
             transport=self.transport,
             enabled=self.enabled,
@@ -157,12 +165,7 @@ class LocalSoftwareConfig(BaseModel):
     @field_validator("id")
     @classmethod
     def validate_software_id(cls, v: str) -> str:
-        cleaned = v.strip()
-        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", cleaned):
-            raise ValueError(
-                "Software id must start with a letter or digit and contain only letters, digits, '-' or '_'."
-            )
-        return cleaned
+        return _validate_slug(v, "Software")
 
     @field_validator("executable")
     @classmethod
@@ -186,14 +189,8 @@ class LocalSoftwareCreateRequest(BaseModel):
     enabled: bool = Field(default=True)
 
     def to_software_config(self) -> LocalSoftwareConfig:
-        app_id = self.id
-        if not app_id:
-            slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", self.name.strip().lower()).strip("-_")
-            if not slug or not slug[0].isalnum():
-                slug = f"app-{slug}" if slug else "app"
-            app_id = slug[:64]
         return LocalSoftwareConfig(
-            id=app_id,
+            id=self.id or _slugify_name(self.name, "app"),
             name=self.name.strip(),
             executable=self.executable.strip(),
             cli_executable=self.cli_executable.strip() if self.cli_executable else None,
@@ -225,7 +222,7 @@ AIToolExposureMode = Literal["flat", "router"]
 
 
 class AIToolConfig(BaseModel):
-    """Persistent configuration for an AI-powered coding tool and its allowed MCP software."""
+    """Persistent configuration for an AI Agent and its assigned software/MCP servers."""
 
     id: str = Field(..., min_length=1, max_length=64, description="Unique slug identifier")
     name: str = Field(..., min_length=1, max_length=120, description="Display name")
@@ -237,19 +234,14 @@ class AIToolConfig(BaseModel):
     description: str = Field(default="")
     enabled: bool = Field(default=True)
     access_mode: AIToolAccessMode = Field(default="selected")
-    tool_exposure: AIToolExposureMode = Field(default="flat")
+    tool_exposure: AIToolExposureMode = Field(default="router")
     allowed_servers: list[str] = Field(default_factory=list)
     allowed_software: list[str] = Field(default_factory=list)
 
     @field_validator("id")
     @classmethod
     def validate_ai_tool_id(cls, v: str) -> str:
-        cleaned = v.strip()
-        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", cleaned):
-            raise ValueError(
-                "AI tool id must start with a letter or digit and contain only letters, digits, '-' or '_'."
-            )
-        return cleaned
+        return _validate_slug(v, "AI tool")
 
 
 class AIToolCreateRequest(BaseModel):
@@ -263,19 +255,13 @@ class AIToolCreateRequest(BaseModel):
     description: str = Field(default="")
     enabled: bool = Field(default=True)
     access_mode: AIToolAccessMode = Field(default="selected")
-    tool_exposure: AIToolExposureMode = Field(default="flat")
+    tool_exposure: AIToolExposureMode = Field(default="router")
     allowed_servers: list[str] = Field(default_factory=list)
     allowed_software: list[str] = Field(default_factory=list)
 
     def to_ai_tool_config(self) -> AIToolConfig:
-        tool_id = self.id
-        if not tool_id:
-            slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", self.name.strip().lower()).strip("-_")
-            if not slug or not slug[0].isalnum():
-                slug = f"tool-{slug}" if slug else "tool"
-            tool_id = slug[:64]
         return AIToolConfig(
-            id=tool_id,
+            id=self.id or _slugify_name(self.name, "tool"),
             name=self.name.strip(),
             kind=self.kind,
             executable=self.executable.strip() if self.executable else None,

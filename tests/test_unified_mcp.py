@@ -524,12 +524,13 @@ async def test_per_ai_tool_mcp_filtering_end_to_end(tmp_path: Path) -> None:
             })
             assert r_sw.status_code == 201
 
-            # Create an AI coding tool that only allows 'alpha' and NOT 'beta' or 'my-app'
+            # Create an AI coding tool in flat (Direct Tools) mode that only allows 'alpha'
             r_ai = await client.post("/api/ai-tools", json={
                 "id": "claude-code",
                 "name": "Claude Code",
                 "kind": "cli",
                 "access_mode": "selected",
+                "tool_exposure": "flat",
                 "allowed_servers": ["alpha"],
                 "allowed_software": [],
             })
@@ -842,11 +843,11 @@ async def test_ai_tools_start_empty_and_add_by_search(tmp_path: Path) -> None:
             res_search_after = await client.get("/api/ai-tools/detect", params={"include_all": "true", "q": "cursor"})
             assert any(item["id"] == "cursor" and item["already_added"] is True for item in res_search_after.json())
 
-            # Verify UI does not auto-register on load and includes the search input
+            # Verify UI does not auto-register on load and includes the agent search input
             res_html = await client.get("/")
             assert res_html.status_code == 200
             assert "didInitialAutoScan" not in res_html.text
-            assert 'id="aiDetectSearchInput"' in res_html.text
+            assert 'id="agentDetectSearch"' in res_html.text
     finally:
         server.should_exit = True
         await asyncio.wait_for(serve_task, timeout=10.0)
