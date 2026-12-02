@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import io
 import os
+import re
 import shutil
 import sys
 from collections import OrderedDict
@@ -15,6 +16,26 @@ _ICON_CACHE_MAX = 256
 _icon_cache: OrderedDict[tuple[str, int, int], bytes | None] = OrderedDict()
 
 _IMAGE_EXTENSIONS = {".ico", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+_SCRIPT_EXTENSIONS = {".cmd", ".bat"}
+_GENERIC_RUNTIME_EXES = {
+    "bash.exe",
+    "bun.exe",
+    "cmd.exe",
+    "cscript.exe",
+    "deno.exe",
+    "java.exe",
+    "javaw.exe",
+    "node.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "py.exe",
+    "python.exe",
+    "pythonw.exe",
+    "ruby.exe",
+    "sh.exe",
+    "wscript.exe",
+}
+_CMD_EXE_RE = re.compile(r'"([^"\r\n]+?\.exe)"|([^\s"\'<>|&;]+\.exe)', re.IGNORECASE)
 
 
 def _is_ignored_exe(path: Path) -> bool:
@@ -44,44 +65,111 @@ def _find_exe_candidate(raw: str | None) -> Path | None:
     return None
 
 
+def _prefer_gui_sibling(exe_path: Path, name: str | None = None) -> Path:
+    """For CLI wrappers like cadcraft-cli.exe, prefer a companion GUI .exe in the same dir."""
+    stem_lower = exe_path.stem.lower()
+    if not (stem_lower.endswith("-cli") or stem_lower.endswith("_cli")):
+        return exe_path
+
+    base_stem = stem_lower[:-4]
+    parent = exe_path.parent
+    preferred_names = [f"{base_stem}.exe"]
+    if name and name.strip():
+        preferred_names.append(f"{name.strip().lower()}.exe")
+    try:
+        siblings = [p for p in parent.iterdir() if p.is_file() and p.suffix.lower() == ".exe"]
+    except OSError:
+        siblings = []
+    for pref in preferred_names:
+        for sib in siblings:
+            if sib.name.lower() == pref:
+                return sib
+    for sib in siblings:
+        if not _is_ignored_exe(sib):
+            return sib
+    return exe_path
+
+
+def _resolve_cmd_target_exe(script_path: Path, name: str | None = None) -> Path | None:
+    """Resolve the underlying GUI/app .exe invoked by a Windows .cmd/.bat wrapper."""
+    try:
+        if script_path.stat().st_size <= 65536:
+            content = script_path.read_text(encoding="utf-8", errors="ignore")
+        else:
+            content = ""
+    except OSError:
+        content = ""
+
+    script_dir = f"{script_path.parent}{os.sep}"
+    for match in _CMD_EXE_RE.finditer(content):
+        raw_ref = match.group(1) or match.group(2)
+        if not raw_ref:
+            continue
+        expanded = re.sub(r"%~dp0", lambda _: script_dir, raw_ref, flags=re.IGNORECASE)
+        expanded = re.sub(r"%dp0%", lambda _: script_dir, expanded, flags=re.IGNORECASE)
+        expanded = os.path.expandvars(expanded)
+        if "%" in expanded:
+            continue
+        target = Path(expanded)
+        if not target.is_absolute():
+            target = script_path.parent / target
+        try:
+            target = target.resolve()
+        except OSError:
+            continue
+        if (
+            target.is_file()
+            and target.name.lower() not in _GENERIC_RUNTIME_EXES
+            and not _is_ignored_exe(target)
+        ):
+            return _prefer_gui_sibling(target, name=name)
+
+    candidate_names = {f"{script_path.stem.lower()}.exe"}
+    if name and name.strip():
+        candidate_names.add(f"{name.strip().lower()}.exe")
+    search_dir = script_path.parent
+    for _ in range(4):
+        try:
+            for sib in search_dir.iterdir():
+                if (
+                    sib.is_file()
+                    and sib.suffix.lower() == ".exe"
+                    and sib.name.lower() in candidate_names
+                    and sib.name.lower() not in _GENERIC_RUNTIME_EXES
+                    and not _is_ignored_exe(sib)
+                ):
+                    return sib
+        except OSError:
+            pass
+        if search_dir.parent == search_dir:
+            break
+        search_dir = search_dir.parent
+    return None
+
+
+def _resolve_candidate_path(candidate: Path, name: str | None = None) -> Path | None:
+    suffix = candidate.suffix.lower()
+    if suffix in _IMAGE_EXTENSIONS:
+        return candidate
+    if suffix == ".exe":
+        return _prefer_gui_sibling(candidate, name=name)
+    if suffix in _SCRIPT_EXTENSIONS:
+        return _resolve_cmd_target_exe(candidate, name=name)
+    return None
+
+
 def resolve_icon_executable(
     executable: str | None = None,
     command: str | None = None,
     name: str | None = None,
 ) -> Path | None:
     """Resolve the best local executable or icon file for an agent or software item."""
-    exe_path = _find_exe_candidate(executable)
-    if exe_path is not None:
-        if exe_path.suffix.lower() in _IMAGE_EXTENSIONS or exe_path.suffix.lower() == ".exe":
-            return exe_path
-
-    cmd_path = _find_exe_candidate(command)
-    if cmd_path is not None:
-        suffix = cmd_path.suffix.lower()
-        if suffix in _IMAGE_EXTENSIONS:
-            return cmd_path
-        if suffix == ".exe":
-            # For CLI wrappers like cadcraft-cli.exe, prefer a companion GUI .exe in the same dir.
-            stem_lower = cmd_path.stem.lower()
-            if stem_lower.endswith("-cli") or stem_lower.endswith("_cli"):
-                base_stem = stem_lower[:-4]
-                parent = cmd_path.parent
-                preferred_names = [f"{base_stem}.exe"]
-                if name and name.strip():
-                    preferred_names.append(f"{name.strip().lower()}.exe")
-                try:
-                    siblings = [p for p in parent.iterdir() if p.is_file() and p.suffix.lower() == ".exe"]
-                except OSError:
-                    siblings = []
-                for pref in preferred_names:
-                    for sib in siblings:
-                        if sib.name.lower() == pref:
-                            return sib
-                for sib in siblings:
-                    if not _is_ignored_exe(sib):
-                        return sib
-            return cmd_path
-
+    for raw in (executable, command):
+        candidate = _find_exe_candidate(raw)
+        if candidate is not None:
+            resolved = _resolve_candidate_path(candidate, name=name)
+            if resolved is not None:
+                return resolved
     return None
 
 
