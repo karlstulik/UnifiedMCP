@@ -137,11 +137,19 @@ def _default_mcp_config_locations() -> list[tuple[str, Path]]:
             ("Cursor", home / ".cursor" / "mcp.json"),
             ("Windsurf", home / ".codeium" / "windsurf" / "mcp_config.json"),
             ("Claude Code", home / ".claude.json"),
-            ("Gemini / Antigravity", home / ".gemini" / "antigravity" / "mcp_config.json"),
+            ("Antigravity", home / ".gemini" / "config" / "mcp_config.json"),
+            ("Gemini / Antigravity (Legacy)", home / ".gemini" / "antigravity" / "mcp_config.json"),
             ("Gemini CLI", home / ".gemini" / "settings.json"),
             ("Current Directory", Path.cwd() / ".mcp.json"),
         ]
     )
+    plugins_dir = home / ".gemini" / "config" / "plugins"
+    if plugins_dir.is_dir():
+        try:
+            for plugin_cfg in sorted(plugins_dir.glob("*/mcp_config.json")):
+                locations.append((f"Antigravity Plugin ({plugin_cfg.parent.name})", plugin_cfg))
+        except OSError:
+            pass
     return locations
 
 

@@ -22,6 +22,7 @@ from unified_mcp.ai_tools import (
     DetectedAITool,
     build_ai_tool_config_snippet,
     detect_installed_ai_tools,
+    read_ai_tool_config_file,
     sync_ai_tool_config,
 )
 from unified_mcp.detector import AutoDetectResponse, run_auto_detect
@@ -390,6 +391,26 @@ def create_web_app(
                 base_url=base_url,
                 mode=req_body.mode,
             )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/ai-tools/{tool_id}/config-file")
+    async def get_ai_tool_config_file(tool_id: str) -> dict[str, Any]:
+        try:
+            tool = manager.get_ai_tool(tool_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        try:
+            return read_ai_tool_config_file(tool)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/ai-tools/{tool_id}/launch")
+    async def launch_ai_tool(tool_id: str) -> dict[str, Any]:
+        try:
+            return manager.launch_ai_tool(tool_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

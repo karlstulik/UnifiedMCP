@@ -392,6 +392,49 @@ class MCPServerManager:
     def delete_software(self, app_id: str) -> None:
         self.store.delete_software(app_id)
 
+    def _launch_detached(
+        self,
+        executable: str,
+        args: list[str] | None = None,
+        *,
+        cwd: str | None = None,
+        file_path: str | None = None,
+        console: bool = False,
+    ) -> tuple[int, list[str]]:
+        extra = args or []
+        cmd: list[str]
+        if platform.system() == "Windows" and executable.lower().startswith("shell:"):
+            cmd = ["explorer.exe", executable]
+        elif platform.system() == "Darwin" and executable.endswith(".app"):
+            cmd = ["open", "-a", executable]
+            if file_path:
+                cmd.append(file_path)
+            if extra:
+                cmd.extend(["--args", *extra])
+        else:
+            cmd = [executable, *extra]
+            if file_path:
+                cmd.append(file_path)
+
+        popen_kwargs: dict[str, Any] = {
+            "cwd": cwd or None,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if platform.system() == "Windows":
+            if console:
+                popen_kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
+            else:
+                popen_kwargs["creationflags"] = (
+                    subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                )
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        return proc.pid, cmd
+
     def launch_software(
         self,
         app_id: str,
@@ -402,38 +445,16 @@ class MCPServerManager:
         if not app.enabled:
             raise RuntimeError(f"Software '{app.name}' ({app_id}) is disabled.")
 
-        cmd: list[str]
-        if platform.system() == "Windows" and app.executable.lower().startswith("shell:"):
-            cmd = ["explorer.exe", app.executable]
-        elif platform.system() == "Darwin" and app.executable.endswith(".app"):
-            cmd = ["open", "-a", app.executable]
-            if file_path:
-                cmd.append(file_path)
-            if app.default_args or extra_args:
-                cmd.extend(["--args", *app.default_args, *(extra_args or [])])
-        else:
-            cmd = [app.executable, *app.default_args, *(extra_args or [])]
-            if file_path:
-                cmd.append(file_path)
-
-        popen_kwargs: dict[str, Any] = {
-            "cwd": app.cwd or None,
-            "stdin": subprocess.DEVNULL,
-            "stdout": subprocess.DEVNULL,
-            "stderr": subprocess.DEVNULL,
-        }
-        if platform.system() == "Windows":
-            popen_kwargs["creationflags"] = (
-                subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-            )
-        else:
-            popen_kwargs["start_new_session"] = True
-
-        proc = subprocess.Popen(cmd, **popen_kwargs)
+        pid, cmd = self._launch_detached(
+            app.executable,
+            [*app.default_args, *(extra_args or [])],
+            cwd=app.cwd,
+            file_path=file_path,
+        )
         return {
             "id": app.id,
             "name": app.name,
-            "pid": proc.pid,
+            "pid": pid,
             "command": cmd,
         }
 
@@ -669,6 +690,22 @@ class MCPServerManager:
 
     def delete_ai_tool(self, tool_id: str) -> None:
         self.store.delete_ai_tool(tool_id)
+
+    def launch_ai_tool(self, tool_id: str) -> dict[str, Any]:
+        tool = self.get_ai_tool(tool_id)
+        if not tool.executable:
+            raise ValueError(f"AI tool '{tool.name}' ({tool_id}) does not have an executable configured.")
+
+        pid, cmd = self._launch_detached(
+            tool.executable,
+            console=(tool.kind == "cli"),
+        )
+        return {
+            "id": tool.id,
+            "name": tool.name,
+            "pid": pid,
+            "command": cmd,
+        }
 
     def _is_server_allowed_for_client(self, server_id: str, client_id: str | None) -> bool:
         if client_id is None:

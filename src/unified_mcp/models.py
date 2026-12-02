@@ -235,7 +235,7 @@ class AIToolConfig(BaseModel):
     installed: bool = Field(default=True)
     description: str = Field(default="")
     enabled: bool = Field(default=True)
-    access_mode: AIToolAccessMode = Field(default="all")
+    access_mode: AIToolAccessMode = Field(default="selected")
     allowed_servers: list[str] = Field(default_factory=list)
     allowed_software: list[str] = Field(default_factory=list)
 
@@ -260,7 +260,7 @@ class AIToolCreateRequest(BaseModel):
     installed: bool = Field(default=True)
     description: str = Field(default="")
     enabled: bool = Field(default=True)
-    access_mode: AIToolAccessMode = Field(default="all")
+    access_mode: AIToolAccessMode = Field(default="selected")
     allowed_servers: list[str] = Field(default_factory=list)
     allowed_software: list[str] = Field(default_factory=list)
 

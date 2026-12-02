@@ -46,7 +46,7 @@ class DetectedAITool(BaseModel):
             installed=self.installed,
             description=self.description,
             enabled=True,
-            access_mode="all",
+            access_mode="selected",
         )
 
 
@@ -75,6 +75,14 @@ def _ai_tool_specs() -> list[dict[str, Any]]:
     appdata = Path(os.environ.get("APPDATA", str(home / "AppData" / "Roaming")))
     program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
 
+    agy_primary_cfg = home / ".gemini" / "config" / "mcp_config.json"
+    agy_legacy_cfg = home / ".gemini" / "antigravity" / "mcp_config.json"
+    agy_cfg_path = (
+        agy_legacy_cfg
+        if (not agy_primary_cfg.exists() and agy_legacy_cfg.exists())
+        else agy_primary_cfg
+    )
+
     if system == "Windows":
         return [
             {
@@ -87,9 +95,9 @@ def _ai_tool_specs() -> list[dict[str, Any]]:
                     localappdata / "Programs" / "antigravity" / "Antigravity.exe",
                     program_files / "Antigravity" / "Antigravity.exe",
                 ],
-                "config_path": home / ".gemini" / "antigravity" / "mcp_config.json",
+                "config_path": agy_cfg_path,
                 "config_format": "mcpServers",
-                "marker_dirs": [home / ".gemini" / "antigravity"],
+                "marker_dirs": [home / ".gemini" / "config", home / ".gemini" / "antigravity"],
             },
             {
                 "id": "grok-build",
@@ -267,9 +275,9 @@ def _ai_tool_specs() -> list[dict[str, Any]]:
                 "description": "Google Antigravity AI IDE",
                 "bins": ["agy", "antigravity"],
                 "exe_paths": [apps / "Antigravity.app"],
-                "config_path": home / ".gemini" / "antigravity" / "mcp_config.json",
+                "config_path": agy_cfg_path,
                 "config_format": "mcpServers",
-                "marker_dirs": [home / ".gemini" / "antigravity"],
+                "marker_dirs": [home / ".gemini" / "config", home / ".gemini" / "antigravity"],
             },
             {
                 "id": "grok-build",
@@ -381,9 +389,9 @@ def _ai_tool_specs() -> list[dict[str, Any]]:
             "description": "Google Antigravity AI IDE",
             "bins": ["agy", "antigravity"],
             "exe_paths": [],
-            "config_path": home / ".gemini" / "antigravity" / "mcp_config.json",
+            "config_path": agy_cfg_path,
             "config_format": "mcpServers",
-            "marker_dirs": [home / ".gemini" / "antigravity"],
+            "marker_dirs": [home / ".gemini" / "config", home / ".gemini" / "antigravity"],
         },
         {
             "id": "grok-build",
@@ -565,12 +573,10 @@ def build_ai_tool_mcp_entries(
     per_tool_url = f"{clean_base}/clients/{tool.id}/mcp"
 
     if mode == "unified":
-        return {
-            "unified-mcp": {
-                "url": per_tool_url,
-                "type": "http",
-            }
-        }
+        entry_val: dict[str, Any] = {"url": per_tool_url}
+        if tool.id != "antigravity":
+            entry_val["type"] = "http"
+        return {"unified-mcp": entry_val}
 
     # Direct mode: include each allowed & enabled downstream MCP server directly
     allowed_srv_ids = set(tool.allowed_servers)
@@ -665,4 +671,23 @@ def sync_ai_tool_config(
         "written": True,
         "entries_count": len(new_entries),
         "snippet": {root_key: new_entries},
+    }
+
+
+def read_ai_tool_config_file(tool: AIToolConfig) -> dict[str, Any]:
+    """Read the AI coding tool's native MCP config file from disk."""
+    if not tool.config_path:
+        raise ValueError(f"AI tool '{tool.name}' does not have a config_path configured.")
+
+    target_path = Path(tool.config_path).expanduser()
+    exists = target_path.exists()
+    content = target_path.read_text(encoding="utf-8") if exists else ""
+
+    return {
+        "tool_id": tool.id,
+        "tool_name": tool.name,
+        "config_path": str(target_path),
+        "filename": target_path.name,
+        "exists": exists,
+        "content": content,
     }

@@ -519,3 +519,93 @@ async def test_per_ai_tool_mcp_filtering_end_to_end(tmp_path: Path) -> None:
     finally:
         server.should_exit = True
         await asyncio.wait_for(serve_task, timeout=10.0)
+
+
+@pytest.mark.asyncio
+async def test_ai_tool_config_file_and_launch_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = ConfigStore(tmp_path / "servers.json")
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=False, manage_lifecycle=False)
+
+    cfg_file = tmp_path / "mcp_config.json"
+    cfg_file.write_text('{"mcpServers": {"demo": {"command": "python"}}}', encoding="utf-8")
+
+    missing_cfg = tmp_path / "mcp.json"
+
+    port = _find_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    uv_config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uv_config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    serve_task = asyncio.create_task(server.serve())
+
+    try:
+        async with httpx.AsyncClient(base_url=base_url) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/info")
+                    if r.status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    await asyncio.sleep(0.1)
+
+            r_with_cfg = await client.post("/api/ai-tools", json={
+                "id": "antigravity",
+                "name": "Antigravity",
+                "kind": "ide",
+                "executable": "C:\\Apps\\Antigravity.exe",
+                "config_path": str(cfg_file),
+            })
+            assert r_with_cfg.status_code == 201
+
+            r_missing_cfg = await client.post("/api/ai-tools", json={
+                "id": "cursor",
+                "name": "Cursor",
+                "kind": "ide",
+                "config_path": str(missing_cfg),
+            })
+            assert r_missing_cfg.status_code == 201
+
+            r_no_cfg = await client.post("/api/ai-tools", json={
+                "id": "plain-tool",
+                "name": "Plain Tool",
+                "kind": "ide",
+            })
+            assert r_no_cfg.status_code == 201
+
+            # Existing config file
+            res_cfg = await client.get("/api/ai-tools/antigravity/config-file")
+            assert res_cfg.status_code == 200
+            body = res_cfg.json()
+            assert body["exists"] is True
+            assert body["filename"] == "mcp_config.json"
+            assert '"demo"' in body["content"]
+
+            # Missing config file on disk
+            res_missing = await client.get("/api/ai-tools/cursor/config-file")
+            assert res_missing.status_code == 200
+            assert res_missing.json()["exists"] is False
+            assert res_missing.json()["filename"] == "mcp.json"
+
+            # No config_path configured -> 400
+            res_none = await client.get("/api/ai-tools/plain-tool/config-file")
+            assert res_none.status_code == 400
+
+            # Launch AI tool (mock _launch_detached so no GUI process is spawned)
+            monkeypatch.setattr(
+                manager,
+                "_launch_detached",
+                lambda exe, args=None, **kw: (43210, [exe]),
+            )
+            res_launch = await client.post("/api/ai-tools/antigravity/launch")
+            assert res_launch.status_code == 200
+            assert res_launch.json()["pid"] == 43210
+            assert res_launch.json()["name"] == "Antigravity"
+
+            # Launch without executable -> 400
+            res_no_exe = await client.post("/api/ai-tools/plain-tool/launch")
+            assert res_no_exe.status_code == 400
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(serve_task, timeout=10.0)
