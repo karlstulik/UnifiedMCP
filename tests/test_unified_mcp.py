@@ -907,15 +907,40 @@ async def test_router_mode_meta_tools_and_filtering_end_to_end(tmp_path: Path) -
             async with ClientSession(read, write) as session:
                 await session.initialize()
 
-                # tools/list should return only the 4 static meta-tools
+                # tools/list should return only the 5 static meta-tools
                 tools_res = await session.list_tools()
                 names = {t.name for t in tools_res.tools}
                 assert names == {
                     "unified__list_servers",
+                    "unified__describe_server",
                     "unified__find_tools",
                     "unified__describe_tool",
                     "unified__call_tool",
                 }
+                desc_server_tool = next(
+                    t for t in tools_res.tools if t.name == "unified__describe_server"
+                )
+                assert "alpha" in (desc_server_tool.description or "")
+                assert "beta" not in (desc_server_tool.description or "")
+
+                # unified__describe_server returns all tools + schemas for alpha in 1 call
+                ds_res = await session.call_tool(
+                    "unified__describe_server", {"server_id": "alpha"}
+                )
+                assert not ds_res.is_error
+                ds_data = json.loads(ds_res.content[0].text)  # type: ignore[union-attr]
+                assert ds_data["server_id"] == "alpha"
+                assert ds_data["tool_count"] == 2
+                assert any(
+                    t["unified_name"] == "alpha__add" and "a" in t["input_schema"]["properties"]
+                    for t in ds_data["tools"]
+                )
+
+                # unified__describe_server rejects disallowed beta
+                ds_blocked = await session.call_tool(
+                    "unified__describe_server", {"server_id": "beta"}
+                )
+                assert ds_blocked.is_error
 
                 # unified__list_servers only shows allowed 'alpha'
                 srv_res = await session.call_tool("unified__list_servers", {})
@@ -962,6 +987,92 @@ async def test_router_mode_meta_tools_and_filtering_end_to_end(tmp_path: Path) -
                     {"tool_name": "unified__list_servers", "arguments": {}},
                 )
                 assert rec_res.is_error
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(serve_task, timeout=10.0)
+
+
+@pytest.mark.asyncio
+async def test_hybrid_direct_expose_in_router_mode(tmp_path: Path) -> None:
+    import json
+
+    store = ConfigStore(tmp_path / "servers.json")
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=True, manage_lifecycle=True)
+
+    port = _find_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    uv_config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uv_config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    serve_task = asyncio.create_task(server.serve())
+
+    try:
+        async with httpx.AsyncClient(base_url=base_url) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/info")
+                    if r.status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    await asyncio.sleep(0.1)
+
+            r1 = await client.post("/api/servers", json={
+                "id": "alpha", "name": "Alpha", "transport": "stdio",
+                "command": sys.executable, "args": [DUMMY_SERVER],
+                "enabled": True, "expose_directly": True,
+            })
+            assert r1.status_code == 201
+            assert r1.json()["config"]["expose_directly"] is True
+
+            r2 = await client.post("/api/servers", json={
+                "id": "beta", "name": "Beta", "transport": "stdio",
+                "command": sys.executable, "args": [DUMMY_SERVER],
+                "enabled": True, "expose_directly": False,
+            })
+            assert r2.status_code == 201
+
+            r_ai = await client.post("/api/ai-tools", json={
+                "id": "antigravity",
+                "name": "Antigravity",
+                "kind": "ide",
+                "access_mode": "all",
+                "tool_exposure": "router",
+            })
+            assert r_ai.status_code == 201
+
+        async with streamable_http_client(f"{base_url}/clients/antigravity/mcp") as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+
+                # Router meta-tools + alpha's direct tools, without beta's tools
+                tools_res = await session.list_tools()
+                names = {t.name for t in tools_res.tools}
+                assert {
+                    "unified__list_servers",
+                    "unified__describe_server",
+                    "unified__find_tools",
+                    "unified__describe_tool",
+                    "unified__call_tool",
+                    "alpha__add",
+                    "alpha__echo",
+                }.issubset(names)
+                assert "beta__add" not in names
+
+                # Pinned alpha tool can be called directly with 0 discovery calls
+                direct_res = await session.call_tool("alpha__add", {"a": 10, "b": 5})
+                assert not direct_res.is_error
+                assert direct_res.content[0].text == "15"  # type: ignore[union-attr]
+
+                # Unpinned beta can be inspected in 1 call via unified__describe_server
+                beta_desc = await session.call_tool(
+                    "unified__describe_server", {"server_id": "beta"}
+                )
+                assert not beta_desc.is_error
+                beta_data = json.loads(beta_desc.content[0].text)  # type: ignore[union-attr]
+                assert beta_data["tool_count"] == 2
+                assert any(t["unified_name"] == "beta__add" for t in beta_data["tools"])
     finally:
         server.should_exit = True
         await asyncio.wait_for(serve_task, timeout=10.0)

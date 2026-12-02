@@ -38,6 +38,10 @@ class ServerConfig(BaseModel):
     name: str = Field(..., min_length=1, max_length=120, description="Display name")
     transport: TransportType = Field(default=TransportType.STDIO)
     enabled: bool = Field(default=True)
+    expose_directly: bool = Field(
+        default=False,
+        description="Expose this server's tools directly in router/Smart Discovery mode",
+    )
     description: str = Field(default="")
 
     # stdio transport fields
@@ -72,6 +76,10 @@ class ServerCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     transport: TransportType = Field(default=TransportType.STDIO)
     enabled: bool = Field(default=True)
+    expose_directly: bool = Field(
+        default=False,
+        description="Expose this server's tools directly in router/Smart Discovery mode",
+    )
     description: str = Field(default="")
     command: str | None = None
     args: list[str] = Field(default_factory=list)
@@ -86,6 +94,7 @@ class ServerCreateRequest(BaseModel):
             name=self.name.strip(),
             transport=self.transport,
             enabled=self.enabled,
+            expose_directly=self.expose_directly,
             description=self.description.strip(),
             command=self.command.strip() if self.command else None,
             args=self.args,
@@ -102,6 +111,7 @@ class ServerUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     transport: TransportType | None = None
     enabled: bool | None = None
+    expose_directly: bool | None = None
     description: str | None = None
     command: str | None = None
     args: list[str] | None = None
@@ -161,6 +171,10 @@ class LocalSoftwareConfig(BaseModel):
     version: str = Field(default="")
     description: str = Field(default="")
     enabled: bool = Field(default=True)
+    expose_directly: bool = Field(
+        default=False,
+        description="Expose this app's tools directly in router/Smart Discovery mode",
+    )
 
     @field_validator("id")
     @classmethod
@@ -187,6 +201,10 @@ class LocalSoftwareCreateRequest(BaseModel):
     version: str = Field(default="")
     description: str = Field(default="")
     enabled: bool = Field(default=True)
+    expose_directly: bool = Field(
+        default=False,
+        description="Expose this app's tools directly in router/Smart Discovery mode",
+    )
 
     def to_software_config(self) -> LocalSoftwareConfig:
         return LocalSoftwareConfig(
@@ -200,6 +218,7 @@ class LocalSoftwareCreateRequest(BaseModel):
             version=self.version.strip(),
             description=self.description.strip(),
             enabled=self.enabled,
+            expose_directly=self.expose_directly,
         )
 
 
@@ -213,6 +232,7 @@ class LocalSoftwareUpdateRequest(BaseModel):
     version: str | None = None
     description: str | None = None
     enabled: bool | None = None
+    expose_directly: bool | None = None
 
 
 AIToolKind = Literal["ide", "cli", "desktop"]
@@ -233,6 +253,10 @@ class AIToolConfig(BaseModel):
     installed: bool = Field(default=True)
     description: str = Field(default="")
     enabled: bool = Field(default=True)
+    expose_directly: bool = Field(
+        default=False,
+        description="Expose this app's tools directly in router/Smart Discovery mode",
+    )
     access_mode: AIToolAccessMode = Field(default="selected")
     tool_exposure: AIToolExposureMode = Field(default="router")
     allowed_servers: list[str] = Field(default_factory=list)
@@ -254,6 +278,10 @@ class AIToolCreateRequest(BaseModel):
     installed: bool = Field(default=True)
     description: str = Field(default="")
     enabled: bool = Field(default=True)
+    expose_directly: bool = Field(
+        default=False,
+        description="Expose this app's tools directly in router/Smart Discovery mode",
+    )
     access_mode: AIToolAccessMode = Field(default="selected")
     tool_exposure: AIToolExposureMode = Field(default="router")
     allowed_servers: list[str] = Field(default_factory=list)
@@ -286,6 +314,7 @@ class AIToolUpdateRequest(BaseModel):
     installed: bool | None = None
     description: str | None = None
     enabled: bool | None = None
+    expose_directly: bool | None = None
     access_mode: AIToolAccessMode | None = None
     tool_exposure: AIToolExposureMode | None = None
     allowed_servers: list[str] | None = None

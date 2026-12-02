@@ -507,6 +507,17 @@
       background: rgba(79, 140, 255, 0.1);
     }
 
+    .software-file-item.is-fresh {
+      border-color: var(--accent);
+      background: rgba(79, 140, 255, 0.14);
+      animation: file-pulse 1.6s ease-out;
+    }
+
+    @keyframes file-pulse {
+      0% { box-shadow: 0 0 0 2px rgba(79, 140, 255, 0.45); }
+      100% { box-shadow: 0 0 0 0 rgba(79, 140, 255, 0); }
+    }
+
     .software-file-row {
       display: flex;
       align-items: center;
@@ -964,6 +975,11 @@
           Enabled
         </label>
 
+        <label class="checkbox-row" title="Expose this item's tools directly upfront even when an AI agent uses Smart Discovery mode">
+          <input type="checkbox" id="swExposeDirectly" />
+          Expose tools directly (bypass Smart Discovery)
+        </label>
+
         <div id="swFormError" class="form-error"></div>
         <div class="modal-footer">
           <button type="button" id="swReconnectBtn" style="display:none;margin-right:auto;" onclick="reconnectEditingServer()">Reconnect</button>
@@ -1008,6 +1024,7 @@
       software: [],
       programFiles: { servers: {}, software: {} },
       expandedFiles: new Set(),
+      freshFiles: new Set(),
       selectedAgentId: null,
       filter: "all",
       detectedAgents: [],
@@ -1600,8 +1617,9 @@
                 files.length
                   ? `<div class="software-files-list">${files.map(f => {
                       const folder = formatFileFolder(f.path);
+                      const freshCls = state.freshFiles.has(`${filesKey}:${f.path}`) ? " is-fresh" : "";
                       return `
-                      <button type="button" class="software-file-item" title="${esc(f.path)}" onclick="openProgramFile('${it.type}','${esc(it.id)}','${esc(f.path.replace(/\\/g, "\\\\"))}')">
+                      <button type="button" class="software-file-item${freshCls}" title="${esc(f.path)}" onclick="openProgramFile('${it.type}','${esc(it.id)}','${esc(f.path.replace(/\\/g, "\\\\"))}')">
                         <div class="software-file-row">
                           <span class="software-file-name">${esc(f.name)}</span>
                           <span class="software-file-meta">${esc(formatRelativeTime(f.timestamp))} • ${esc(formatFileSize(f.size_bytes))}</span>
@@ -2116,6 +2134,7 @@
       document.getElementById("swCliExe").value = "";
       document.getElementById("swDesc").value = "";
       document.getElementById("swEnabled").checked = true;
+      document.getElementById("swExposeDirectly").checked = false;
       document.getElementById("swReconnectBtn").style.display = "none";
       document.getElementById("swDeleteBtn").style.display = "none";
       document.getElementById("swFormError").style.display = "none";
@@ -2145,6 +2164,7 @@
         document.getElementById("swHeaders").value = Object.entries(s.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
         document.getElementById("swDesc").value = s.description || "";
         document.getElementById("swEnabled").checked = s.enabled;
+        document.getElementById("swExposeDirectly").checked = Boolean(s.expose_directly);
         document.getElementById("swReconnectBtn").style.display = "inline-block";
       } else {
         const sw = state.software.find(x => x.id === itemId);
@@ -2158,6 +2178,7 @@
         document.getElementById("swCliExe").value = sw.cli_executable || "";
         document.getElementById("swDesc").value = sw.description || "";
         document.getElementById("swEnabled").checked = sw.enabled;
+        document.getElementById("swExposeDirectly").checked = Boolean(sw.expose_directly);
         document.getElementById("swReconnectBtn").style.display = "none";
       }
       toggleSoftwareKindFields();
@@ -2184,6 +2205,7 @@
       const id = document.getElementById("swId").value.trim();
       const description = document.getElementById("swDesc").value.trim();
       const enabled = document.getElementById("swEnabled").checked;
+      const expose_directly = document.getElementById("swExposeDirectly").checked;
 
       try {
         if (kind === "app") {
@@ -2193,6 +2215,7 @@
             cli_executable: document.getElementById("swCliExe").value.trim() || null,
             description,
             enabled,
+            expose_directly,
           };
           if (editingItemId) {
             await api(`/api/software/${encodeURIComponent(editingItemId)}`, {
@@ -2210,6 +2233,7 @@
             transport: kind,
             description,
             enabled,
+            expose_directly,
             command: kind === "stdio" ? document.getElementById("swCommand").value.trim() : null,
             args: kind === "stdio" ? document.getElementById("swArgs").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [],
             env: kind === "stdio" ? parseKeyValLines(document.getElementById("swEnv").value, "=") : {},
@@ -2281,7 +2305,62 @@
       openModal("toolsBackdrop");
     }
 
-    loadAll();
+    let programFilesEventSource = null;
+
+    function applyProgramFilesUpdate(nextFiles) {
+      if (!nextFiles || typeof nextFiles !== "object") return;
+      const prev = state.programFiles || { servers: {}, software: {} };
+      if (JSON.stringify(prev) === JSON.stringify(nextFiles)) return;
+
+      const freshKeys = [];
+      for (const [bucketName, itemType] of [["servers", "server"], ["software", "software"]]) {
+        const prevBucket = prev[bucketName] || {};
+        const nextBucket = nextFiles[bucketName] || {};
+        for (const [itemId, entries] of Object.entries(nextBucket)) {
+          const prevMap = new Map((prevBucket[itemId] || []).map(f => [f.path, f.timestamp]));
+          for (const entry of entries || []) {
+            const oldTs = prevMap.get(entry.path);
+            if (oldTs === undefined || entry.timestamp > oldTs) {
+              freshKeys.push(`${itemType}:${itemId}:${entry.path}`);
+            }
+          }
+        }
+      }
+
+      state.programFiles = nextFiles;
+      if (freshKeys.length) {
+        freshKeys.forEach(k => state.freshFiles.add(k));
+        setTimeout(() => {
+          freshKeys.forEach(k => state.freshFiles.delete(k));
+        }, 3000);
+      }
+      renderSoftwareList();
+    }
+
+    function connectProgramFilesStream() {
+      if (typeof EventSource === "undefined") return;
+      if (programFilesEventSource) {
+        programFilesEventSource.close();
+      }
+      programFilesEventSource = new EventSource("/api/program-files/events");
+      programFilesEventSource.addEventListener("program_files", (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          applyProgramFilesUpdate(data);
+        } catch {
+          // Ignore malformed event payloads
+        }
+      });
+    }
+
+    window.addEventListener("beforeunload", () => {
+      if (programFilesEventSource) {
+        programFilesEventSource.close();
+        programFilesEventSource = null;
+      }
+    });
+
+    loadAll().then(connectProgramFilesStream);
   </script>
 </body>
 </html>

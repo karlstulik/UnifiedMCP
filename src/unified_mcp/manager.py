@@ -402,14 +402,19 @@ class MCPServerManager:
             raise ValueError(f"File not found: '{file_path}'.")
         if item_type == "server":
             try:
-                return self.launch_server(item_id, file_path=str(target))
+                result = self.launch_server(item_id, file_path=str(target))
+                self.recent_files.record_file(item_id, target)
+                return result
             except Exception:
                 pass
         elif item_type == "software":
             try:
-                return self.launch_software(item_id, file_path=str(target))
+                result = self.launch_software(item_id, file_path=str(target))
+                self.recent_files.record_file(item_id, target)
+                return result
             except Exception:
                 pass
+        self.recent_files.record_file(item_id, target)
         if platform.system() == "Windows":
             os.startfile(str(target))  # type: ignore[attr-defined]
             return {"id": item_id, "name": target.name, "path": str(target)}
@@ -573,6 +578,8 @@ class MCPServerManager:
             cwd=app.cwd,
             file_path=file_path,
         )
+        if file_path:
+            self.recent_files.record_file(app_id, str(file_path))
         return {
             "id": app.id,
             "name": app.name,
@@ -671,22 +678,28 @@ class MCPServerManager:
             "stderr": res.stderr[-8000:],
         }
 
-    def _get_software_tools(self, client_id: str | None = None) -> list[types.Tool]:
+    def _get_software_tools(
+        self, client_id: str | None = None, *, direct_only: bool = False
+    ) -> list[types.Tool]:
         enabled_apps = [
             a
             for a in self.store.list_software()
-            if a.enabled and self._is_software_allowed_for_client(a.id, client_id)
+            if a.enabled
+            and self._is_software_allowed_for_client(a.id, client_id)
+            and (not direct_only or a.expose_directly)
         ]
         if not enabled_apps:
             return []
 
-        tools: list[types.Tool] = [
-            types.Tool(
-                name="software__list",
-                description="List all enabled local computer software registered in this Unified MCP Server.",
-                input_schema={"type": "object", "properties": {}},
+        tools: list[types.Tool] = []
+        if not direct_only:
+            tools.append(
+                types.Tool(
+                    name="software__list",
+                    description="List all enabled local computer software registered in this Unified MCP Server.",
+                    input_schema={"type": "object", "properties": {}},
+                )
             )
-        ]
         for app in enabled_apps:
             tools.append(
                 types.Tool(
@@ -885,8 +898,23 @@ class MCPServerManager:
         tool = self.store.get_ai_tool(client_id)
         return tool is not None and tool.enabled and tool.tool_exposure == "router"
 
-    @staticmethod
-    def _get_router_meta_tools() -> list[types.Tool]:
+    def _get_router_server_index(self, client_id: str | None = None) -> str:
+        """Build a concise inline summary of accessible servers for router meta-tool descriptions."""
+        parts = [
+            f"{config.id} ({config.name}: {len(conn.tools)} tools)"
+            for config, conn in self._iter_connected_servers(client_id)
+        ]
+        if any(
+            a.enabled and self._is_software_allowed_for_client(a.id, client_id)
+            for a in self.store.list_software()
+        ):
+            parts.append("software (Local Software)")
+        if not parts:
+            return "No servers currently connected."
+        return "Available servers: " + ", ".join(parts) + "."
+
+    def _get_router_meta_tools(self, client_id: str | None = None) -> list[types.Tool]:
+        server_index = self._get_router_server_index(client_id)
         return [
             types.Tool(
                 name="unified__list_servers",
@@ -897,10 +925,31 @@ class MCPServerManager:
                 input_schema={"type": "object", "properties": {}},
             ),
             types.Tool(
+                name="unified__describe_server",
+                description=(
+                    "Get all tool names, descriptions, and schemas for a specific downstream MCP server "
+                    f"or 'software' in a single call. {server_index}"
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "server_id": {
+                            "type": "string",
+                            "description": "Downstream server id (or 'software' for local software tools).",
+                        },
+                        "include_schemas": {
+                            "type": "boolean",
+                            "description": "Include full input/output JSON schemas for each tool (default true).",
+                        },
+                    },
+                    "required": ["server_id"],
+                },
+            ),
+            types.Tool(
                 name="unified__find_tools",
                 description=(
                     "Search available tools across connected downstream MCP servers and local "
-                    "software by keyword, server_id, or pagination."
+                    f"software by keyword, server_id, or pagination. {server_index}"
                 ),
                 input_schema={
                     "type": "object",
@@ -947,7 +996,9 @@ class MCPServerManager:
             ),
             types.Tool(
                 name="unified__call_tool",
-                description="Execute any allowed downstream MCP tool or local software tool.",
+                description=(
+                    f"Execute any allowed downstream MCP tool or local software tool. {server_index}"
+                ),
                 input_schema={
                     "type": "object",
                     "properties": {
@@ -969,9 +1020,13 @@ class MCPServerManager:
             ),
         ]
 
-    def _get_flat_tools(self, client_id: str | None = None) -> list[types.Tool]:
+    def _get_flat_tools(
+        self, client_id: str | None = None, *, direct_only: bool = False
+    ) -> list[types.Tool]:
         aggregated: list[types.Tool] = []
         for config, conn in self._iter_connected_servers(client_id):
+            if direct_only and not config.expose_directly:
+                continue
             for tool in conn.tools:
                 desc_prefix = f"[{config.name}] "
                 description = (
@@ -987,7 +1042,7 @@ class MCPServerManager:
                         annotations=tool.annotations,
                     )
                 )
-        aggregated.extend(self._get_software_tools(client_id=client_id))
+        aggregated.extend(self._get_software_tools(client_id=client_id, direct_only=direct_only))
         return aggregated
 
     def get_all_tools(self, client_id: str | None = None) -> list[types.Tool]:
@@ -996,7 +1051,9 @@ class MCPServerManager:
                 tool = self.store.get_ai_tool(client_id)
                 if tool is None or not tool.enabled:
                     return []
-            return self._get_router_meta_tools()
+            return self._get_router_meta_tools(client_id=client_id) + self._get_flat_tools(
+                client_id=client_id, direct_only=True
+            )
         return self._get_flat_tools(client_id=client_id)
 
     @staticmethod
@@ -1023,6 +1080,7 @@ class MCPServerManager:
                     "id": config.id,
                     "name": config.name,
                     "description": config.description,
+                    "expose_directly": config.expose_directly,
                     "tool_count": len(conn.tools),
                     "resource_count": len(conn.resources),
                     "prompt_count": len(conn.prompts),
@@ -1034,12 +1092,79 @@ class MCPServerManager:
                     "id": app.id,
                     "name": app.name,
                     "description": app.description,
+                    "expose_directly": app.expose_directly,
                     "has_cli": bool(app.cli_executable),
                 }
                 for app in self.store.list_software()
                 if app.enabled and self._is_software_allowed_for_client(app.id, client_id)
             ]
             return self._json_result({"servers": servers, "software": software})
+
+        if unified_name == "unified__describe_server":
+            server_id = str(args.get("server_id") or "").strip()
+            if not server_id:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text="Missing required argument 'server_id'.")],
+                    is_error=True,
+                )
+            include_schemas = bool(args.get("include_schemas", True))
+
+            server_name: str | None = None
+            server_desc = ""
+            if server_id == "software":
+                has_sw = any(
+                    a.enabled and self._is_software_allowed_for_client(a.id, client_id)
+                    for a in self.store.list_software()
+                )
+                if has_sw:
+                    server_name = "Local Software"
+                    server_desc = "Local desktop applications and CLI tools."
+            else:
+                for config, _ in self._iter_connected_servers(client_id):
+                    if config.id == server_id:
+                        server_name = config.name
+                        server_desc = config.description
+                        break
+
+            if server_name is None:
+                return types.CallToolResult(
+                    content=[
+                        types.TextContent(
+                            type="text",
+                            text=f"Server '{server_id}' not found, not connected, or not enabled for this client.",
+                        )
+                    ],
+                    is_error=True,
+                )
+
+            server_tools: list[dict[str, Any]] = []
+            for t in self._get_flat_tools(client_id=client_id):
+                try:
+                    sid, raw_name = split_unified_name(t.name)
+                except ValueError:
+                    continue
+                if sid != server_id:
+                    continue
+                entry: dict[str, Any] = {
+                    "unified_name": t.name,
+                    "name": raw_name,
+                    "description": t.description or "",
+                }
+                if include_schemas:
+                    entry["input_schema"] = t.input_schema
+                    if t.output_schema is not None:
+                        entry["output_schema"] = t.output_schema
+                server_tools.append(entry)
+
+            return self._json_result(
+                {
+                    "server_id": server_id,
+                    "name": server_name,
+                    "description": server_desc,
+                    "tool_count": len(server_tools),
+                    "tools": server_tools,
+                }
+            )
 
         if unified_name == "unified__find_tools":
             query = str(args.get("query") or "").strip().lower()
@@ -1274,7 +1399,7 @@ class MCPServerManager:
 
         result = await conn.session.call_tool(tool_name, arguments or {})
         if isinstance(result, types.CallToolResult):
-            if not result.isError:
+            if not getattr(result, "is_error", False):
                 texts = [
                     getattr(c, "text", "")
                     for c in result.content

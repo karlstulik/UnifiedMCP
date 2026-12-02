@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, TypeVar
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.sse import SseServerTransport
 from mcp.server.streamable_http_manager import (
@@ -391,10 +392,7 @@ def create_web_app(
     async def launch_software(app_id: str) -> dict[str, Any]:
         return await _call_api(lambda: manager.launch_software(app_id))
 
-    @app.get("/api/program-files")
-    async def list_program_files(limit: int = 20) -> dict[str, Any]:
-        clamped_limit = max(1, min(limit, 50))
-        result = await asyncio.to_thread(manager.list_all_program_files, clamped_limit)
+    def _serialize_program_files(result: dict[str, Any]) -> dict[str, Any]:
         return {
             "servers": {
                 k: [item.model_dump(mode="json") for item in v]
@@ -405,6 +403,73 @@ def create_web_app(
                 for k, v in result["software"].items()
             },
         }
+
+    @app.get("/api/program-files")
+    async def list_program_files(limit: int = 20) -> dict[str, Any]:
+        clamped_limit = max(1, min(limit, 50))
+        result = await asyncio.to_thread(manager.list_all_program_files, clamped_limit)
+        return _serialize_program_files(result)
+
+    @app.get("/api/program-files/events")
+    async def stream_program_files(
+        request: Request,
+        limit: int = 20,
+        poll_interval: float = 2.5,
+    ) -> StreamingResponse:
+        clamped_limit = max(1, min(limit, 50))
+        interval = max(0.1, min(float(poll_interval), 30.0))
+
+        async def event_stream():
+            loop = asyncio.get_running_loop()
+            wake_event = asyncio.Event()
+
+            def _on_file_recorded() -> None:
+                try:
+                    loop.call_soon_threadsafe(wake_event.set)
+                except RuntimeError:
+                    pass
+
+            manager.recent_files.add_listener(_on_file_recorded)
+            last_json = ""
+            idle_ticks = 0
+            try:
+                initial = await asyncio.to_thread(manager.list_all_program_files, clamped_limit)
+                last_json = json.dumps(_serialize_program_files(initial), sort_keys=True)
+                yield f"event: program_files\ndata: {last_json}\n\n"
+
+                while not await request.is_disconnected():
+                    try:
+                        await asyncio.wait_for(wake_event.wait(), timeout=interval)
+                    except asyncio.TimeoutError:
+                        pass
+                    wake_event.clear()
+
+                    if await request.is_disconnected():
+                        break
+
+                    current = await asyncio.to_thread(manager.list_all_program_files, clamped_limit)
+                    current_json = json.dumps(_serialize_program_files(current), sort_keys=True)
+                    if current_json != last_json:
+                        last_json = current_json
+                        idle_ticks = 0
+                        yield f"event: program_files\ndata: {current_json}\n\n"
+                    else:
+                        idle_ticks += 1
+                        if idle_ticks >= 6:
+                            idle_ticks = 0
+                            yield ": keepalive\n\n"
+            finally:
+                manager.recent_files.remove_listener(_on_file_recorded)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.post("/api/program-files/open")
     async def open_program_file(payload: OpenProgramFileRequest) -> dict[str, Any]:

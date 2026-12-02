@@ -7,7 +7,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
@@ -272,8 +272,35 @@ class RecentFilesTracker:
         self.history_path = Path(history_path).resolve()
         self._lock = threading.RLock()
         self._records: dict[str, list[dict[str, Any]]] = {}
+        self._listeners: list[Callable[[], None]] = []
+        self._version: int = 0
         self._user_roots_provider = user_roots_provider or default_user_search_roots
         self._load()
+
+    @property
+    def version(self) -> int:
+        with self._lock:
+            return self._version
+
+    def add_listener(self, callback: Callable[[], None]) -> None:
+        """Register a callback invoked whenever a file is recorded."""
+        with self._lock:
+            if callback not in self._listeners:
+                self._listeners.append(callback)
+
+    def remove_listener(self, callback: Callable[[], None]) -> None:
+        """Unregister a previously added file-change listener."""
+        with self._lock:
+            self._listeners = [cb for cb in self._listeners if cb != callback]
+
+    def _notify_listeners(self) -> None:
+        with self._lock:
+            listeners = list(self._listeners)
+        for cb in listeners:
+            try:
+                cb()
+            except Exception:
+                continue
 
     def _load(self) -> None:
         with self._lock:
@@ -300,14 +327,14 @@ class RecentFilesTracker:
         except OSError:
             pass
 
-    def record_file(self, program_id: str, file_path: str | Path) -> None:
-        """Record an existing file path under a program ID."""
+    def record_file(self, program_id: str, file_path: str | Path) -> bool:
+        """Record an existing file path under a program ID and notify listeners."""
         try:
             resolved = Path(file_path).resolve()
             if not resolved.is_file():
-                return
+                return False
         except OSError:
-            return
+            return False
 
         norm = os.path.normcase(str(resolved))
         now = time.time()
@@ -317,6 +344,9 @@ class RecentFilesTracker:
             filtered.insert(0, {"path": str(resolved), "recorded_at": now})
             self._records[program_id] = filtered[:50]
             self._save_locked()
+            self._version += 1
+        self._notify_listeners()
+        return True
 
     def record_from_tool_call(
         self,

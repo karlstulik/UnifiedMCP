@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import os
+import socket
 import time
 from pathlib import Path
+import httpx
 import pytest
+import uvicorn
 
 from unified_mcp.config_store import ConfigStore
 from unified_mcp.manager import MCPServerManager
@@ -154,5 +159,94 @@ def test_api_program_files_and_ui_markup(tmp_path: Path) -> None:
     ).read_text(encoding="utf-8")
     assert "software-files" in html
     assert "/api/program-files" in html
+    assert "/api/program-files/events" in html
+    assert "EventSource" in html
     assert "Created files" in html
     assert "software-file-folder" in html
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@pytest.mark.asyncio
+async def test_program_files_live_events_stream(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    initial_file = docs / "initial.sc"
+    initial_file.write_text("init", encoding="utf-8")
+
+    store = ConfigStore(tmp_path / "mcp_servers.json")
+    store.add_server(
+        ServerConfig(
+            id="solidcraft",
+            name="SolidCraft",
+            transport=TransportType.STDIO,
+            command="solidcraft-cli.exe",
+            args=["mcp", "--automation-write-root", str(docs)],
+        )
+    )
+
+    manager = MCPServerManager(store)
+    manager.recent_files._user_roots_provider = lambda: []
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=False, manage_lifecycle=False)
+
+    port = _find_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    uv_config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uv_config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    serve_task = asyncio.create_task(server.serve())
+
+    events_seen: list[dict] = []
+
+    async def read_sse_events() -> None:
+        async with httpx.AsyncClient(base_url=base_url) as client:
+            async with client.stream(
+                "GET", "/api/program-files/events", params={"poll_interval": 2.5}
+            ) as resp:
+                assert resp.status_code == 200
+                event_name = ""
+                async for line in resp.aiter_lines():
+                    if line.startswith("event:"):
+                        event_name = line.split(":", 1)[1].strip()
+                    elif line.startswith("data:") and event_name == "program_files":
+                        events_seen.append(json.loads(line.split(":", 1)[1].strip()))
+                        if len(events_seen) >= 2:
+                            break
+
+    try:
+        async with httpx.AsyncClient(base_url=base_url) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/info")
+                    if r.status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    await asyncio.sleep(0.05)
+
+        task = asyncio.create_task(read_sse_events())
+        # Wait for initial snapshot event
+        for _ in range(50):
+            if len(events_seen) >= 1:
+                break
+            await asyncio.sleep(0.05)
+        assert len(events_seen) == 1
+        assert [f["name"] for f in events_seen[0]["servers"]["solidcraft"]] == ["initial.sc"]
+
+        # Simulate a new file being worked on and recorded (pushes immediately without waiting for poll_interval)
+        new_file = docs / "worked_on.stl"
+        new_file.write_text("solid", encoding="utf-8")
+        assert manager.recent_files.record_file("solidcraft", new_file) is True
+
+        await asyncio.wait_for(task, timeout=3.0)
+        assert len(events_seen) == 2
+        names = [f["name"] for f in events_seen[1]["servers"]["solidcraft"]]
+        assert "worked_on.stl" in names
+        assert "initial.sc" in names
+    finally:
+        server.should_exit = True
+        await serve_task
