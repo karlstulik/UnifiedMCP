@@ -63,6 +63,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
         help="Logging verbosity. Default: INFO.",
     )
+    parser.add_argument(
+        "--native",
+        "--tray",
+        dest="native",
+        action="store_true",
+        help="Launch as a native desktop window with system tray support.",
+    )
+    parser.add_argument(
+        "--minimized",
+        action="store_true",
+        help="(native mode only) Start minimized to the system tray.",
+    )
+    parser.add_argument(
+        "--tray-only",
+        action="store_true",
+        help="(native mode only) Run only the system tray icon without an embedded window.",
+    )
     return parser.parse_args(argv)
 
 
@@ -134,6 +151,21 @@ def _run_http_mode(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if args.native or args.tray_only:
+        from unified_mcp.desktop import DesktopApp, _configure_logging
+
+        _configure_logging(args.log_level)
+        app = DesktopApp(
+            host=args.host,
+            port=args.port,
+            config_path=args.config,
+            log_level=args.log_level,
+            minimized=args.minimized,
+            tray_only=args.tray_only,
+        )
+        app.run()
+        return
+
     logging.basicConfig(
         level=getattr(logging, args.log_level),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",

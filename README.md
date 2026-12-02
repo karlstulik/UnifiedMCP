@@ -21,7 +21,23 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
-### 2. Run in HTTP mode (Streamable HTTP + SSE + Web UI)
+### 2. Run as a Native Desktop App (with System Tray)
+
+Launch the native desktop window with system tray support (minimizing or closing the window keeps the server running in the tray for quick access):
+
+```powershell
+.\.venv\Scripts\unified-mcp-app.exe
+```
+
+Or via the CLI:
+
+```powershell
+.\.venv\Scripts\unified-mcp --native
+.\.venv\Scripts\unified-mcp --native --minimized   # start directly in the system tray
+.\.venv\Scripts\unified-mcp --tray-only            # tray icon only, opens dashboard in browser
+```
+
+### 3. Run in HTTP mode (Streamable HTTP + SSE + Web UI)
 
 ```powershell
 .\.venv\Scripts\unified-mcp --transport http --host 127.0.0.1 --port 8000
