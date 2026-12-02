@@ -265,14 +265,65 @@ class DesktopApp:
         self._server: BackgroundServer | None = None
         self._owns_server = False
 
+    def _is_native_window_maximized(self) -> bool:
+        if sys.platform != "win32":
+            return False
+        native = getattr(self._window, "native", None)
+        if native is None or not hasattr(native, "WindowState"):
+            return False
+        try:
+            from System.Windows.Forms import FormWindowState
+
+            return bool(native.WindowState == FormWindowState.Maximized)
+        except Exception:
+            return False
+
+    def _bring_window_to_front(self) -> None:
+        if sys.platform != "win32":
+            return
+        native = getattr(self._window, "native", None)
+        if native is None or not hasattr(native, "Invoke") or not hasattr(native, "Handle"):
+            return
+        try:
+            import ctypes
+            from System import Action
+            from System.Windows.Forms import FormWindowState
+
+            def _activate() -> None:
+                if not native.Visible:
+                    native.Show()
+                if native.WindowState == FormWindowState.Minimized:
+                    native.WindowState = FormWindowState.Normal
+                was_top = bool(native.TopMost)
+                native.TopMost = True
+                native.Activate()
+                native.BringToFront()
+                native.TopMost = was_top
+                ctypes.windll.user32.SetForegroundWindow(native.Handle.ToInt32())
+                browser = getattr(native, "browser", None)
+                webview_ctrl = getattr(browser, "webview", None) if browser is not None else None
+                if webview_ctrl is not None:
+                    webview_ctrl.Focus()
+
+            if getattr(native, "InvokeRequired", False):
+                native.Invoke(Action(_activate))
+            else:
+                _activate()
+        except Exception as exc:
+            logger.debug("Could not bring native window to front: %s", exc)
+
     def _show_window(self) -> None:
         if self._window is None:
             webbrowser.open(self.base_url)
             return
         try:
             self._window_visible = True
-            self._window.restore()
+            # Show before restoring: on WinForms, restoring while hidden leaves
+            # a minimized window in the Minimized/iconic state after Show().
             self._window.show()
+            if not self._is_native_window_maximized():
+                self._window.restore()
+            self._bring_window_to_front()
             if self._tray is not None:
                 self._tray.update_menu()
         except Exception as exc:

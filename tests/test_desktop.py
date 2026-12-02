@@ -95,10 +95,16 @@ def test_desktop_app_hide_show_and_quit(tmp_path: Path) -> None:
     mock_window.hide.assert_called_once()
     mock_tray.update_menu.assert_called()
 
+    mock_window.reset_mock()
+    call_order: list[str] = []
+    mock_window.show.side_effect = lambda: call_order.append("show")
+    mock_window.restore.side_effect = lambda: call_order.append("restore")
+
     app._show_window()
     assert app._window_visible is True
-    mock_window.restore.assert_called_once()
     mock_window.show.assert_called_once()
+    mock_window.restore.assert_called_once()
+    assert call_order == ["show", "restore"]
 
     app.quit()
     assert app._quitting is True
