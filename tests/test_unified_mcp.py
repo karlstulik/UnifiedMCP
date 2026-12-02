@@ -1058,3 +1058,123 @@ async def test_app_attach_detach_and_toggle_refreshes_cache_and_syncs_agent(tmp_
     finally:
         server.should_exit = True
         await asyncio.wait_for(serve_task, timeout=10.0)
+
+
+@pytest.mark.asyncio
+async def test_discovery_cache_stores_once_and_updates_incrementally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unified_mcp.models import AutoDetectResponse, DetectedComputerApp, DetectedRuntime
+
+    config_path = tmp_path / "servers.json"
+    store = ConfigStore(config_path)
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=False, manage_lifecycle=True)
+
+    calls: list[AutoDetectResponse | None] = []
+
+    def fake_run_auto_detect(
+        existing_ids: set[str] | None = None,
+        existing_software_ids: set[str] | None = None,
+        previous_result: AutoDetectResponse | None = None,
+    ) -> AutoDetectResponse:
+        calls.append(previous_result)
+        sw_ids = existing_software_ids or set()
+        apps = [
+            DetectedComputerApp(
+                id="demo-app",
+                name="Demo App",
+                executable=sys.executable,
+                already_added="demo-app" in sw_ids,
+            )
+        ]
+        if previous_result is not None:
+            apps.append(
+                DetectedComputerApp(
+                    id="new-app",
+                    name="New App",
+                    executable=sys.executable,
+                    already_added="new-app" in sw_ids,
+                )
+            )
+        return AutoDetectResponse(
+            runtimes=[DetectedRuntime(name="python", available=True, path=sys.executable)],
+            computer_apps=apps,
+            existing_configs=[],
+            software_suggestions=[],
+            cached=False,
+            last_scanned_at="2026-12-02T00:00:00+00:00",
+        )
+
+    monkeypatch.setattr("unified_mcp.web.run_auto_detect", fake_run_auto_detect)
+
+    port = _find_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    uv_config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uv_config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    serve_task = asyncio.create_task(server.serve())
+
+    try:
+        async with httpx.AsyncClient(base_url=base_url) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/info")
+                    if r.status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    await asyncio.sleep(0.05)
+
+            # 1. First discovery runs once and persists to disk
+            r1 = await client.get("/api/detect")
+            assert r1.status_code == 200
+            d1 = r1.json()
+            assert len(calls) == 1
+            assert calls[0] is None
+            assert d1["cached"] is False
+            assert [a["id"] for a in d1["computer_apps"]] == ["demo-app"]
+            assert d1["computer_apps"][0]["already_added"] is False
+
+            # Verify persisted on disk in ConfigStore
+            reloaded_store = ConfigStore(config_path)
+            cached_on_disk = reloaded_store.get_discovery_cache()
+            assert cached_on_disk is not None
+            assert [a.id for a in cached_on_disk.computer_apps] == ["demo-app"]
+
+            # 2. Add demo-app as managed software, then call /api/detect again
+            r_add = await client.post(
+                "/api/software",
+                json={"id": "demo-app", "name": "Demo App", "executable": sys.executable},
+            )
+            assert r_add.status_code == 201
+
+            r2 = await client.get("/api/detect")
+            assert r2.status_code == 200
+            d2 = r2.json()
+            assert len(calls) == 1  # Not rescanned from scratch!
+            assert d2["cached"] is True
+            assert d2["computer_apps"][0]["already_added"] is True
+
+            # 3. Explicit refresh=true updates the stored list incrementally
+            r3 = await client.get("/api/detect?refresh=true")
+            assert r3.status_code == 200
+            d3 = r3.json()
+            assert len(calls) == 2
+            assert calls[1] is not None
+            assert [a.id for a in calls[1].computer_apps] == ["demo-app"]
+            assert d3["cached"] is False
+            assert [a["id"] for a in d3["computer_apps"]] == ["demo-app", "new-app"]
+            assert d3["computer_apps"][0]["already_added"] is True
+            assert d3["computer_apps"][1]["already_added"] is False
+
+            # 4. Subsequent /api/detect returns the newly updated stored list
+            r4 = await client.get("/api/detect")
+            assert r4.status_code == 200
+            d4 = r4.json()
+            assert len(calls) == 2
+            assert d4["cached"] is True
+            assert [a["id"] for a in d4["computer_apps"]] == ["demo-app", "new-app"]
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(serve_task, timeout=10.0)

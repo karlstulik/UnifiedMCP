@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
+from datetime import datetime, timezone
 import json
 import os
 import platform
@@ -11,77 +12,14 @@ import subprocess
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
-
-from unified_mcp.models import ServerCreateRequest, TransportType
-
-
-class DetectedRuntime(BaseModel):
-    name: str
-    available: bool
-    path: str | None = None
-
-
-class DetectedServer(BaseModel):
-    """A candidate MCP server discovered from existing configs or installed software."""
-
-    id: str
-    name: str
-    category: Literal["existing_config", "installed_software"]
-    source: str  # e.g. "Claude Desktop", "Git", "Google Chrome"
-    source_detail: str = ""  # e.g. config file path or detected executable path
-    description: str = ""
-    transport: TransportType = TransportType.STDIO
-    command: str | None = None
-    args: list[str] = Field(default_factory=list)
-    env: dict[str, str] = Field(default_factory=dict)
-    cwd: str | None = None
-    url: str | None = None
-    headers: dict[str, str] = Field(default_factory=dict)
-    already_added: bool = False
-    runtime_ready: bool = True
-    missing_runtime: str | None = None
-    needs_configuration: bool = False
-    configuration_hint: str = ""
-
-    def to_create_request(self, *, enabled: bool = True) -> ServerCreateRequest:
-        return ServerCreateRequest(
-            id=self.id,
-            name=self.name,
-            transport=self.transport,
-            enabled=enabled,
-            description=self.description,
-            command=self.command,
-            args=list(self.args),
-            env=dict(self.env),
-            cwd=self.cwd,
-            url=self.url,
-            headers=dict(self.headers),
-        )
-
-
-class DetectedComputerApp(BaseModel):
-    """An installed application detected directly on the user's computer."""
-
-    id: str
-    name: str
-    executable: str
-    cli_executable: str | None = None
-    publisher: str = ""
-    version: str = ""
-    source: str = "Installed Software"
-    already_added: bool = False
-    has_native_mcp: bool = False
-    mcp_command: str | None = None
-    mcp_args: list[str] = Field(default_factory=list)
-    is_system_utility: bool = False
-
-
-class AutoDetectResponse(BaseModel):
-    runtimes: list[DetectedRuntime]
-    computer_apps: list[DetectedComputerApp] = Field(default_factory=list)
-    existing_configs: list[DetectedServer]
-    software_suggestions: list[DetectedServer]
+from unified_mcp.models import (
+    AutoDetectResponse,
+    DetectedComputerApp,
+    DetectedRuntime,
+    DetectedServer,
+    ServerCreateRequest,
+    TransportType,
+)
 
 
 def _slugify(value: str) -> str:
@@ -1032,7 +970,9 @@ def _scan_windows_start_apps() -> list[tuple[str, str]]:
     return results
 
 
-def _scan_windows_computer_apps() -> list[DetectedComputerApp]:
+def _scan_windows_computer_apps(
+    previous_apps: list[DetectedComputerApp] | None = None,
+) -> list[DetectedComputerApp]:
     found_by_key: dict[str, DetectedComputerApp] = {}
     seen_dirs: set[str] = set()
     seen_names: set[str] = set()
@@ -1199,8 +1139,27 @@ def _scan_windows_computer_apps() -> list[DetectedComputerApp]:
             )
 
     apps = list(found_by_key.values())
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        list(pool.map(_detect_companion_capabilities, apps))
+
+    prev_by_exe: dict[str, DetectedComputerApp] = {}
+    if previous_apps:
+        for prev in previous_apps:
+            prev_by_exe[prev.executable.lower()] = prev
+
+    to_probe: list[DetectedComputerApp] = []
+    for app in apps:
+        prev = prev_by_exe.get(app.executable.lower())
+        if prev is not None and prev.version == app.version and prev.name == app.name:
+            app.cli_executable = prev.cli_executable
+            app.has_native_mcp = prev.has_native_mcp
+            app.mcp_command = prev.mcp_command
+            app.mcp_args = list(prev.mcp_args)
+            app.is_system_utility = prev.is_system_utility
+        else:
+            to_probe.append(app)
+
+    if to_probe:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(_detect_companion_capabilities, to_probe))
 
     # Rank: 1) Native MCP apps, 2) CLI-capable creative/dev apps (Blender, FFmpeg, 7-Zip),
     # 3) Regular user desktop apps, 4) Windows system utilities
@@ -1279,13 +1238,14 @@ def _scan_linux_computer_apps() -> list[DetectedComputerApp]:
 def scan_computer_software(
     existing_app_ids: set[str] | None = None,
     existing_server_ids: set[str] | None = None,
+    previous_apps: list[DetectedComputerApp] | None = None,
 ) -> list[DetectedComputerApp]:
     """Scan installed desktop software on the user's computer."""
     sw_ids = existing_app_ids or set()
     srv_ids = existing_server_ids or set()
     system = platform.system()
     if system == "Windows":
-        apps = _scan_windows_computer_apps()
+        apps = _scan_windows_computer_apps(previous_apps=previous_apps)
     elif system == "Darwin":
         apps = _scan_macos_computer_apps()
     else:
@@ -1299,9 +1259,31 @@ def scan_computer_software(
     return apps
 
 
+def refresh_detected_added_flags(
+    response: AutoDetectResponse,
+    existing_ids: set[str] | None = None,
+    existing_software_ids: set[str] | None = None,
+) -> AutoDetectResponse:
+    """Return a copy of a stored AutoDetectResponse with up-to-date already_added flags."""
+    srv_ids = existing_ids or set()
+    sw_ids = existing_software_ids or set()
+    updated = response.model_copy(deep=True)
+    for app in updated.computer_apps:
+        if app.has_native_mcp:
+            app.already_added = app.id in srv_ids
+        else:
+            app.already_added = app.id in sw_ids or app.id in srv_ids
+    for srv in updated.existing_configs:
+        srv.already_added = srv.id in srv_ids
+    for srv in updated.software_suggestions:
+        srv.already_added = srv.id in srv_ids
+    return updated
+
+
 def run_auto_detect(
     existing_ids: set[str] | None = None,
     existing_software_ids: set[str] | None = None,
+    previous_result: AutoDetectResponse | None = None,
 ) -> AutoDetectResponse:
     """Run full auto-detection for runtimes, computer apps, existing MCP configs, and MCP templates."""
     existing = existing_ids or set()
@@ -1310,6 +1292,7 @@ def run_auto_detect(
     computer_apps = scan_computer_software(
         existing_app_ids=existing_sw,
         existing_server_ids=existing,
+        previous_apps=previous_result.computer_apps if previous_result else None,
     )
     existing_configs = detect_existing_mcp_configs(existing_ids=existing)
     software_suggestions = detect_installed_software(runtimes=runtimes_map, existing_ids=existing)
@@ -1318,4 +1301,6 @@ def run_auto_detect(
         computer_apps=computer_apps,
         existing_configs=existing_configs,
         software_suggestions=software_suggestions,
+        cached=False,
+        last_scanned_at=datetime.now(timezone.utc).isoformat(),
     )

@@ -26,7 +26,11 @@ from unified_mcp.ai_tools import (
     read_ai_tool_config_file,
     sync_ai_tool_config,
 )
-from unified_mcp.detector import AutoDetectResponse, run_auto_detect
+from unified_mcp.detector import (
+    AutoDetectResponse,
+    refresh_detected_added_flags,
+    run_auto_detect,
+)
 from unified_mcp.icons import extract_icon_png, resolve_icon_executable
 from unified_mcp.manager import MCPServerManager
 from unified_mcp.models import (
@@ -280,13 +284,25 @@ def create_web_app(
     # ------------------------------------------------------------------
 
     @app.get("/api/detect", response_model=AutoDetectResponse)
-    async def auto_detect() -> AutoDetectResponse:
+    async def auto_detect(refresh: bool = False) -> AutoDetectResponse:
         existing_ids = {s.id for s in manager.store.list_servers()}
         existing_software_ids = {a.id for a in manager.store.list_software()}
-        return run_auto_detect(
+        cached = manager.store.get_discovery_cache()
+        if cached is not None and not refresh:
+            response = refresh_detected_added_flags(
+                cached,
+                existing_ids=existing_ids,
+                existing_software_ids=existing_software_ids,
+            )
+            response.cached = True
+            return response
+        result = run_auto_detect(
             existing_ids=existing_ids,
             existing_software_ids=existing_software_ids,
+            previous_result=cached,
         )
+        manager.store.set_discovery_cache(result)
+        return result
 
     @app.post("/api/detect/import")
     async def import_detected_servers(payload: BulkImportRequest) -> dict[str, Any]:

@@ -7,7 +7,13 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from unified_mcp.models import AIToolConfig, AppConfigFile, LocalSoftwareConfig, ServerConfig
+from unified_mcp.models import (
+    AIToolConfig,
+    AppConfigFile,
+    AutoDetectResponse,
+    LocalSoftwareConfig,
+    ServerConfig,
+)
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
@@ -21,6 +27,7 @@ class ConfigStore:
         self._servers: dict[str, ServerConfig] = {}
         self._software: dict[str, LocalSoftwareConfig] = {}
         self._ai_tools: dict[str, AIToolConfig] = {}
+        self._discovery_cache: AutoDetectResponse | None = None
         self.load()
 
     def load(self) -> list[ServerConfig]:
@@ -29,17 +36,24 @@ class ConfigStore:
                 self._servers = {}
                 self._software = {}
                 self._ai_tools = {}
+                self._discovery_cache = None
                 return []
             raw = self.path.read_text(encoding="utf-8")
             if not raw.strip():
                 self._servers = {}
                 self._software = {}
                 self._ai_tools = {}
+                self._discovery_cache = None
                 return []
             parsed = AppConfigFile.model_validate(json.loads(raw))
             self._servers = {s.id: s for s in parsed.servers}
             self._software = {a.id: a for a in parsed.software}
             self._ai_tools = {t.id: t for t in parsed.ai_tools}
+            self._discovery_cache = (
+                parsed.discovery_cache.model_copy(deep=True)
+                if parsed.discovery_cache is not None
+                else None
+            )
             return list(self._servers.values())
 
     def _save_locked(self) -> None:
@@ -48,6 +62,11 @@ class ConfigStore:
             servers=list(self._servers.values()),
             software=list(self._software.values()),
             ai_tools=list(self._ai_tools.values()),
+            discovery_cache=(
+                self._discovery_cache.model_copy(deep=True)
+                if self._discovery_cache is not None
+                else None
+            ),
         )
         tmp_path = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp_path.write_text(
@@ -156,3 +175,30 @@ class ConfigStore:
 
     def delete_ai_tool(self, tool_id: str) -> AIToolConfig:
         return self._delete(self._ai_tools, tool_id, "AI tool")
+
+    # ------------------------------------------------------------------
+    # Discovered software cache
+    # ------------------------------------------------------------------
+
+    def get_discovery_cache(self) -> AutoDetectResponse | None:
+        """Return a copy of the stored software discovery list, if any."""
+        with self._lock:
+            return (
+                self._discovery_cache.model_copy(deep=True)
+                if self._discovery_cache is not None
+                else None
+            )
+
+    def set_discovery_cache(self, cache: AutoDetectResponse) -> AutoDetectResponse:
+        """Persist the discovered software list to disk."""
+        with self._lock:
+            self._discovery_cache = cache.model_copy(deep=True)
+            self._save_locked()
+            return self._discovery_cache.model_copy(deep=True)
+
+    def clear_discovery_cache(self) -> None:
+        """Clear the stored discovery list."""
+        with self._lock:
+            if self._discovery_cache is not None:
+                self._discovery_cache = None
+                self._save_locked()

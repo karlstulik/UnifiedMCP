@@ -292,8 +292,79 @@ class AIToolUpdateRequest(BaseModel):
     allowed_software: list[str] | None = None
 
 
+class DetectedRuntime(BaseModel):
+    name: str
+    available: bool
+    path: str | None = None
+
+
+class DetectedServer(BaseModel):
+    """A candidate MCP server discovered from existing configs or installed software."""
+
+    id: str
+    name: str
+    category: Literal["existing_config", "installed_software"]
+    source: str  # e.g. "Claude Desktop", "Git", "Google Chrome"
+    source_detail: str = ""  # e.g. config file path or detected executable path
+    description: str = ""
+    transport: TransportType = TransportType.STDIO
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    cwd: str | None = None
+    url: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    already_added: bool = False
+    runtime_ready: bool = True
+    missing_runtime: str | None = None
+    needs_configuration: bool = False
+    configuration_hint: str = ""
+
+    def to_create_request(self, *, enabled: bool = True) -> ServerCreateRequest:
+        return ServerCreateRequest(
+            id=self.id,
+            name=self.name,
+            transport=self.transport,
+            enabled=enabled,
+            description=self.description,
+            command=self.command,
+            args=list(self.args),
+            env=dict(self.env),
+            cwd=self.cwd,
+            url=self.url,
+            headers=dict(self.headers),
+        )
+
+
+class DetectedComputerApp(BaseModel):
+    """An installed application detected directly on the user's computer."""
+
+    id: str
+    name: str
+    executable: str
+    cli_executable: str | None = None
+    publisher: str = ""
+    version: str = ""
+    source: str = "Installed Software"
+    already_added: bool = False
+    has_native_mcp: bool = False
+    mcp_command: str | None = None
+    mcp_args: list[str] = Field(default_factory=list)
+    is_system_utility: bool = False
+
+
+class AutoDetectResponse(BaseModel):
+    runtimes: list[DetectedRuntime]
+    computer_apps: list[DetectedComputerApp] = Field(default_factory=list)
+    existing_configs: list[DetectedServer]
+    software_suggestions: list[DetectedServer]
+    cached: bool = False
+    last_scanned_at: str | None = None
+
+
 class AppConfigFile(BaseModel):
     version: int = 1
     servers: list[ServerConfig] = Field(default_factory=list)
     software: list[LocalSoftwareConfig] = Field(default_factory=list)
     ai_tools: list[AIToolConfig] = Field(default_factory=list)
+    discovery_cache: AutoDetectResponse | None = Field(default=None)
