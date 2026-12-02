@@ -1906,7 +1906,11 @@
       const btnLabel = agent ? `+ Add & Assign` : `+ Add`;
 
       let raw = [];
-      if (state.discoverTab === "apps") raw = data.computer_apps || [];
+      if (state.discoverTab === "apps") {
+        raw = (data.computer_apps || []).filter(
+          app => app.has_native_mcp || (app.cli_executable && !app.is_system_utility)
+        );
+      }
       else if (state.discoverTab === "configs") raw = data.existing_configs || [];
       else raw = data.software_suggestions || [];
 

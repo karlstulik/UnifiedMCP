@@ -1161,20 +1161,17 @@ def _scan_windows_computer_apps(
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(_detect_companion_capabilities, to_probe))
 
-    # Rank: 1) Native MCP apps, 2) CLI-capable creative/dev apps (Blender, FFmpeg, 7-Zip),
-    # 3) Regular user desktop apps, 4) Windows system utilities
+    # Rank: 1) Native MCP apps, 2) CLI-capable creative/dev apps (Blender, FFmpeg, 7-Zip)
     def _sort_key(a: DetectedComputerApp) -> tuple[int, str]:
-        if a.has_native_mcp:
-            tier = 0
-        elif a.cli_executable and not a.is_system_utility:
-            tier = 1
-        elif not a.is_system_utility:
-            tier = 2
-        else:
-            tier = 3
+        tier = 0 if a.has_native_mcp else 1
         return (tier, a.name.lower())
 
-    return sorted(apps, key=_sort_key)
+    filtered = [
+        a
+        for a in apps
+        if a.has_native_mcp or (a.cli_executable and not a.is_system_utility)
+    ]
+    return sorted(filtered, key=_sort_key)
 
 
 def _scan_macos_computer_apps() -> list[DetectedComputerApp]:
@@ -1251,6 +1248,11 @@ def scan_computer_software(
     else:
         apps = _scan_linux_computer_apps()
 
+    apps = [
+        app
+        for app in apps
+        if app.has_native_mcp or (app.cli_executable and not app.is_system_utility)
+    ]
     for app in apps:
         if app.has_native_mcp:
             app.already_added = app.id in srv_ids
@@ -1268,6 +1270,11 @@ def refresh_detected_added_flags(
     srv_ids = existing_ids or set()
     sw_ids = existing_software_ids or set()
     updated = response.model_copy(deep=True)
+    updated.computer_apps = [
+        app
+        for app in updated.computer_apps
+        if app.has_native_mcp or (app.cli_executable and not app.is_system_utility)
+    ]
     for app in updated.computer_apps:
         if app.has_native_mcp:
             app.already_added = app.id in srv_ids
