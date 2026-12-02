@@ -71,3 +71,38 @@ Example MCP client configuration (e.g. Claude Desktop / Cursor / IDE):
 ```powershell
 .\.venv\Scripts\pytest
 ```
+
+## Building an Executable (`.exe`)
+
+This repository includes a preconfigured PyInstaller spec (`UnifiedMCP.spec`) for packaging `UnifiedMCP.pyw` as a Windows desktop application.
+
+### 1. Install PyInstaller (if not already installed)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+```
+
+### 2. Build using the spec file (one-folder, recommended)
+
+```powershell
+.\.venv\Scripts\pyinstaller.exe UnifiedMCP.spec --clean --noconfirm
+```
+
+- **Output**: `dist\UnifiedMCP\UnifiedMCP.exe` (alongside its `_internal` directory).
+- Bundles `src/unified_mcp/static` along with `uvicorn`, `webview`, and `pystray` in windowed mode (`console=False`).
+
+### 3. Optional: Build a single-file `.exe` (`--onefile`)
+
+If you prefer a single standalone executable instead of a folder build:
+
+```powershell
+.\.venv\Scripts\pyinstaller.exe --onefile --windowed --name UnifiedMCP `
+  --paths src `
+  --add-data "src/unified_mcp/static;unified_mcp/static" `
+  --collect-all uvicorn --collect-all webview --collect-all pystray `
+  --exclude-module mcp.cli `
+  UnifiedMCP.pyw
+```
+
+- **Output**: `dist\UnifiedMCP.exe`.
+- Note: `mcp_servers.json` is not bundled into the executable; keep or create it alongside the `.exe` if needed.
