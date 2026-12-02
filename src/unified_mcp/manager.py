@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import platform
+import subprocess
 from contextlib import AsyncExitStack
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -16,6 +20,12 @@ from mcp.client.streamable_http import streamable_http_client
 
 from unified_mcp.config_store import ConfigStore
 from unified_mcp.models import (
+    AIToolConfig,
+    AIToolCreateRequest,
+    AIToolUpdateRequest,
+    LocalSoftwareConfig,
+    LocalSoftwareCreateRequest,
+    LocalSoftwareUpdateRequest,
     PromptSummary,
     ResourceSummary,
     ServerConfig,
@@ -348,13 +358,348 @@ class MCPServerManager:
         )
 
     # ------------------------------------------------------------------
+    # Managed local computer software CRUD & execution
+    # ------------------------------------------------------------------
+
+    def list_software(self) -> list[LocalSoftwareConfig]:
+        return self.store.list_software()
+
+    def get_software(self, app_id: str) -> LocalSoftwareConfig:
+        app = self.store.get_software(app_id)
+        if not app:
+            raise KeyError(f"Software '{app_id}' not found.")
+        return app
+
+    def create_software(self, req: LocalSoftwareCreateRequest) -> LocalSoftwareConfig:
+        config = req.to_software_config()
+        return self.store.add_software(config)
+
+    def update_software(
+        self, app_id: str, req: LocalSoftwareUpdateRequest
+    ) -> LocalSoftwareConfig:
+        existing = self.store.get_software(app_id)
+        if not existing:
+            raise KeyError(f"Software '{app_id}' not found.")
+        data = existing.model_dump()
+        for key, value in req.model_dump(exclude_unset=True).items():
+            data[key] = value
+        updated = LocalSoftwareConfig.model_validate(data)
+        return self.store.update_software(app_id, updated)
+
+    def set_software_enabled(self, app_id: str, enabled: bool) -> LocalSoftwareConfig:
+        return self.update_software(app_id, LocalSoftwareUpdateRequest(enabled=enabled))
+
+    def delete_software(self, app_id: str) -> None:
+        self.store.delete_software(app_id)
+
+    def launch_software(
+        self,
+        app_id: str,
+        extra_args: list[str] | None = None,
+        file_path: str | None = None,
+    ) -> dict[str, Any]:
+        app = self.get_software(app_id)
+        if not app.enabled:
+            raise RuntimeError(f"Software '{app.name}' ({app_id}) is disabled.")
+
+        cmd: list[str]
+        if platform.system() == "Windows" and app.executable.lower().startswith("shell:"):
+            cmd = ["explorer.exe", app.executable]
+        elif platform.system() == "Darwin" and app.executable.endswith(".app"):
+            cmd = ["open", "-a", app.executable]
+            if file_path:
+                cmd.append(file_path)
+            if app.default_args or extra_args:
+                cmd.extend(["--args", *app.default_args, *(extra_args or [])])
+        else:
+            cmd = [app.executable, *app.default_args, *(extra_args or [])]
+            if file_path:
+                cmd.append(file_path)
+
+        popen_kwargs: dict[str, Any] = {
+            "cwd": app.cwd or None,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if platform.system() == "Windows":
+            popen_kwargs["creationflags"] = (
+                subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            )
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        return {
+            "id": app.id,
+            "name": app.name,
+            "pid": proc.pid,
+            "command": cmd,
+        }
+
+    def check_software_running(self, app_id: str) -> dict[str, Any]:
+        app = self.get_software(app_id)
+        exe_name = Path(app.executable).name
+        running = False
+        try:
+            if platform.system() == "Windows":
+                res = subprocess.run(
+                    ["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/NH"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                running = exe_name.lower() in res.stdout.lower()
+            else:
+                res = subprocess.run(
+                    ["pgrep", "-f", exe_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                running = res.returncode == 0
+        except Exception:
+            running = False
+        return {
+            "id": app.id,
+            "name": app.name,
+            "executable": app.executable,
+            "running": running,
+        }
+
+    def run_software_cli(
+        self,
+        app_id: str,
+        args: list[str] | None = None,
+        timeout_seconds: float = 60.0,
+    ) -> dict[str, Any]:
+        app = self.get_software(app_id)
+        if not app.enabled:
+            raise RuntimeError(f"Software '{app.name}' ({app_id}) is disabled.")
+        cli = app.cli_executable or app.executable
+        if cli.lower().startswith("shell:"):
+            raise RuntimeError(f"Software '{app.name}' does not expose a CLI executable.")
+
+        cmd = [cli, *(args or [])]
+        res = subprocess.run(
+            cmd,
+            cwd=app.cwd or None,
+            capture_output=True,
+            text=True,
+            timeout=min(max(timeout_seconds, 1.0), 300.0),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return {
+            "id": app.id,
+            "command": cmd,
+            "exit_code": res.returncode,
+            "stdout": res.stdout[-16000:],
+            "stderr": res.stderr[-8000:],
+        }
+
+    def run_blender_python(
+        self,
+        app_id: str,
+        python_code: str,
+        blend_file: str | None = None,
+        timeout_seconds: float = 120.0,
+    ) -> dict[str, Any]:
+        app = self.get_software(app_id)
+        if not app.enabled:
+            raise RuntimeError(f"Software '{app.name}' ({app_id}) is disabled.")
+        cli = app.cli_executable or app.executable
+        args: list[str] = ["--background"]
+        if blend_file:
+            args.append(blend_file)
+        args.extend(["--python-expr", python_code])
+        cmd = [cli, *args]
+        res = subprocess.run(
+            cmd,
+            cwd=app.cwd or None,
+            capture_output=True,
+            text=True,
+            timeout=min(max(timeout_seconds, 1.0), 300.0),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return {
+            "id": app.id,
+            "exit_code": res.returncode,
+            "stdout": res.stdout[-16000:],
+            "stderr": res.stderr[-8000:],
+        }
+
+    def _get_software_tools(self, client_id: str | None = None) -> list[types.Tool]:
+        enabled_apps = [
+            a
+            for a in self.store.list_software()
+            if a.enabled and self._is_software_allowed_for_client(a.id, client_id)
+        ]
+        if not enabled_apps:
+            return []
+
+        tools: list[types.Tool] = [
+            types.Tool(
+                name="software__list",
+                description="List all enabled local computer software registered in this Unified MCP Server.",
+                input_schema={"type": "object", "properties": {}},
+            )
+        ]
+        for app in enabled_apps:
+            tools.append(
+                types.Tool(
+                    name=f"software__launch_{app.id}",
+                    description=f"[Local Software] Launch {app.name} on this computer.",
+                    input_schema={
+                        "type": "object",
+                        "properties": {
+                            "file_path": {
+                                "type": "string",
+                                "description": f"Optional file or folder path to open with {app.name}.",
+                            },
+                            "args": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": f"Optional extra command-line arguments for {app.name}.",
+                            },
+                        },
+                    },
+                )
+            )
+            tools.append(
+                types.Tool(
+                    name=f"software__status_{app.id}",
+                    description=f"[Local Software] Check whether {app.name} is currently running.",
+                    input_schema={"type": "object", "properties": {}},
+                )
+            )
+            if app.cli_executable:
+                tools.append(
+                    types.Tool(
+                        name=f"software__cli_{app.id}",
+                        description=f"[Local Software] Execute {app.name}'s command-line tool ({Path(app.cli_executable).name}) with arguments.",
+                        input_schema={
+                            "type": "object",
+                            "properties": {
+                                "args": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                    "description": "Command-line arguments to pass.",
+                                },
+                                "timeout_seconds": {
+                                    "type": "number",
+                                    "description": "Timeout in seconds (default 60, max 300).",
+                                },
+                            },
+                            "required": ["args"],
+                        },
+                    )
+                )
+                if "blender" in Path(app.cli_executable).stem.lower():
+                    tools.append(
+                        types.Tool(
+                            name=f"software__blender_python_{app.id}",
+                            description=(
+                                f"[Local Software] Run a headless bpy Python script in {app.name} "
+                                "(create/edit 3D geometry, materials, scenes, export GLB/OBJ/FBX, or render images)."
+                            ),
+                            input_schema={
+                                "type": "object",
+                                "properties": {
+                                    "python_code": {
+                                        "type": "string",
+                                        "description": "Python script using Blender's `bpy` module.",
+                                    },
+                                    "blend_file": {
+                                        "type": "string",
+                                        "description": "Optional path to an existing .blend file to open before running the script.",
+                                    },
+                                    "timeout_seconds": {
+                                        "type": "number",
+                                        "description": "Timeout in seconds (default 120, max 300).",
+                                    },
+                                },
+                                "required": ["python_code"],
+                            },
+                        )
+                    )
+        return tools
+
+    # ------------------------------------------------------------------
+    # Managed AI coding tools CRUD & access helpers
+    # ------------------------------------------------------------------
+
+    def list_ai_tools(self) -> list[AIToolConfig]:
+        return self.store.list_ai_tools()
+
+    def get_ai_tool(self, tool_id: str) -> AIToolConfig:
+        tool = self.store.get_ai_tool(tool_id)
+        if tool is None:
+            raise KeyError(f"AI tool '{tool_id}' not found.")
+        return tool
+
+    def create_ai_tool(self, payload: AIToolCreateRequest) -> AIToolConfig:
+        config = payload.to_ai_tool_config()
+        return self.store.add_ai_tool(config)
+
+    def update_ai_tool(self, tool_id: str, payload: AIToolUpdateRequest) -> AIToolConfig:
+        existing = self.store.get_ai_tool(tool_id)
+        if existing is None:
+            raise KeyError(f"AI tool '{tool_id}' not found.")
+        updates: dict[str, Any] = {}
+        for field in (
+            "name",
+            "kind",
+            "executable",
+            "config_path",
+            "config_format",
+            "installed",
+            "description",
+            "enabled",
+            "access_mode",
+            "allowed_servers",
+            "allowed_software",
+        ):
+            val = getattr(payload, field)
+            if val is not None:
+                if field in ("allowed_servers", "allowed_software"):
+                    val = list(dict.fromkeys(val))
+                updates[field] = val
+        updated = existing.model_copy(update=updates)
+        return self.store.update_ai_tool(tool_id, updated)
+
+    def delete_ai_tool(self, tool_id: str) -> None:
+        self.store.delete_ai_tool(tool_id)
+
+    def _is_server_allowed_for_client(self, server_id: str, client_id: str | None) -> bool:
+        if client_id is None:
+            return True
+        tool = self.store.get_ai_tool(client_id)
+        if tool is None or not tool.enabled:
+            return False
+        if tool.access_mode == "all":
+            return True
+        return server_id in tool.allowed_servers
+
+    def _is_software_allowed_for_client(self, app_id: str, client_id: str | None) -> bool:
+        if client_id is None:
+            return True
+        tool = self.store.get_ai_tool(client_id)
+        if tool is None or not tool.enabled:
+            return False
+        if tool.access_mode == "all":
+            return True
+        return app_id in tool.allowed_software
+
+    # ------------------------------------------------------------------
     # Unified MCP aggregation & routing
     # ------------------------------------------------------------------
 
-    def get_all_tools(self) -> list[types.Tool]:
+    def get_all_tools(self, client_id: str | None = None) -> list[types.Tool]:
         aggregated: list[types.Tool] = []
         for config in self.store.list_servers():
             if not config.enabled:
+                continue
+            if not self._is_server_allowed_for_client(config.id, client_id):
                 continue
             conn = self._connections.get(config.id)
             if not conn or conn.status != "connected":
@@ -372,16 +717,134 @@ class MCPServerManager:
                         annotations=tool.annotations,
                     )
                 )
+        aggregated.extend(self._get_software_tools(client_id=client_id))
         return aggregated
 
     async def call_tool(
-        self, unified_name: str, arguments: dict[str, Any] | None = None
+        self,
+        unified_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        client_id: str | None = None,
     ) -> types.CallToolResult:
+        # Handle built-in local software tools
+        if unified_name == "software__list":
+            apps = [
+                a.model_dump(mode="json")
+                for a in self.store.list_software()
+                if a.enabled and self._is_software_allowed_for_client(a.id, client_id)
+            ]
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=json.dumps(apps, indent=2))],
+                is_error=False,
+            )
+        if unified_name.startswith("software__launch_"):
+            app_id = unified_name[len("software__launch_") :]
+            if not self._is_software_allowed_for_client(app_id, client_id):
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=f"Software '{app_id}' is not enabled for this client.")],
+                    is_error=True,
+                )
+            args_dict = arguments or {}
+            try:
+                info = self.launch_software(
+                    app_id,
+                    extra_args=args_dict.get("args"),
+                    file_path=args_dict.get("file_path"),
+                )
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=json.dumps(info, indent=2))],
+                    is_error=False,
+                )
+            except Exception as exc:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=str(exc))],
+                    is_error=True,
+                )
+        if unified_name.startswith("software__status_"):
+            app_id = unified_name[len("software__status_") :]
+            if not self._is_software_allowed_for_client(app_id, client_id):
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=f"Software '{app_id}' is not enabled for this client.")],
+                    is_error=True,
+                )
+            try:
+                info = self.check_software_running(app_id)
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=json.dumps(info, indent=2))],
+                    is_error=False,
+                )
+            except Exception as exc:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=str(exc))],
+                    is_error=True,
+                )
+        if unified_name.startswith("software__cli_"):
+            app_id = unified_name[len("software__cli_") :]
+            if not self._is_software_allowed_for_client(app_id, client_id):
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=f"Software '{app_id}' is not enabled for this client.")],
+                    is_error=True,
+                )
+            args_dict = arguments or {}
+            try:
+                info = await asyncio.to_thread(
+                    self.run_software_cli,
+                    app_id,
+                    args_dict.get("args") or [],
+                    float(args_dict.get("timeout_seconds") or 60.0),
+                )
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=json.dumps(info, indent=2))],
+                    is_error=info["exit_code"] != 0,
+                )
+            except Exception as exc:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=str(exc))],
+                    is_error=True,
+                )
+        if unified_name.startswith("software__blender_python_"):
+            app_id = unified_name[len("software__blender_python_") :]
+            if not self._is_software_allowed_for_client(app_id, client_id):
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=f"Software '{app_id}' is not enabled for this client.")],
+                    is_error=True,
+                )
+            args_dict = arguments or {}
+            try:
+                info = await asyncio.to_thread(
+                    self.run_blender_python,
+                    app_id,
+                    str(args_dict.get("python_code") or ""),
+                    args_dict.get("blend_file"),
+                    float(args_dict.get("timeout_seconds") or 120.0),
+                )
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=json.dumps(info, indent=2))],
+                    is_error=info["exit_code"] != 0,
+                )
+            except Exception as exc:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=str(exc))],
+                    is_error=True,
+                )
+
         try:
             server_id, tool_name = split_unified_name(unified_name)
         except ValueError as exc:
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text=str(exc))],
+                is_error=True,
+            )
+
+        if not self._is_server_allowed_for_client(server_id, client_id):
+            return types.CallToolResult(
+                content=[
+                    types.TextContent(
+                        type="text",
+                        text=f"Downstream MCP server '{server_id}' is not enabled for this client.",
+                    )
+                ],
                 is_error=True,
             )
 
@@ -405,10 +868,12 @@ class MCPServerManager:
             is_error=False,
         )
 
-    def get_all_resources(self) -> list[types.Resource]:
+    def get_all_resources(self, client_id: str | None = None) -> list[types.Resource]:
         aggregated: list[types.Resource] = []
         for config in self.store.list_servers():
             if not config.enabled:
+                continue
+            if not self._is_server_allowed_for_client(config.id, client_id):
                 continue
             conn = self._connections.get(config.id)
             if not conn or conn.status != "connected":
@@ -428,10 +893,14 @@ class MCPServerManager:
                 )
         return aggregated
 
-    async def read_resource(self, uri: str) -> types.ReadResourceResult:
+    async def read_resource(
+        self, uri: str, *, client_id: str | None = None
+    ) -> types.ReadResourceResult:
         target_conn: _ManagedConnection | None = None
         for config in self.store.list_servers():
             if not config.enabled:
+                continue
+            if not self._is_server_allowed_for_client(config.id, client_id):
                 continue
             conn = self._connections.get(config.id)
             if not conn or conn.status != "connected" or not conn.session:
@@ -448,10 +917,12 @@ class MCPServerManager:
             return result
         raise RuntimeError(f"Unexpected read_resource response from '{target_conn.config.id}'.")
 
-    def get_all_prompts(self) -> list[types.Prompt]:
+    def get_all_prompts(self, client_id: str | None = None) -> list[types.Prompt]:
         aggregated: list[types.Prompt] = []
         for config in self.store.list_servers():
             if not config.enabled:
+                continue
+            if not self._is_server_allowed_for_client(config.id, client_id):
                 continue
             conn = self._connections.get(config.id)
             if not conn or conn.status != "connected":
@@ -470,9 +941,15 @@ class MCPServerManager:
         return aggregated
 
     async def get_prompt(
-        self, unified_name: str, arguments: dict[str, str] | None = None
+        self,
+        unified_name: str,
+        arguments: dict[str, str] | None = None,
+        *,
+        client_id: str | None = None,
     ) -> types.GetPromptResult:
         server_id, prompt_name = split_unified_name(unified_name)
+        if not self._is_server_allowed_for_client(server_id, client_id):
+            raise ValueError(f"Downstream MCP server '{server_id}' is not enabled for this client.")
         conn = self._connections.get(server_id)
         if not conn or conn.status != "connected" or not conn.session:
             raise ValueError(f"Downstream MCP server '{server_id}' is not connected.")

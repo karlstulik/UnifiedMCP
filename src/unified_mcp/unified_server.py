@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import logging
 from typing import Any
 
@@ -12,39 +13,58 @@ from unified_mcp.manager import MCPServerManager
 
 logger = logging.getLogger(__name__)
 
+current_client_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "unified_mcp_client_id", default=None
+)
 
-def create_unified_mcp_server(manager: MCPServerManager) -> Server[Any]:
-    """Create a low-level MCP Server that proxies all enabled downstream MCP servers."""
+
+def create_unified_mcp_server(
+    manager: MCPServerManager,
+    *,
+    client_id: str | None = None,
+) -> Server[Any]:
+    """Create a low-level MCP Server that proxies enabled downstream MCP servers and software."""
+
+    def _effective_client_id() -> str | None:
+        return current_client_id.get() if client_id is None else client_id
 
     async def handle_list_tools(
         ctx: Any, params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
-        return types.ListToolsResult(tools=manager.get_all_tools())
+        return types.ListToolsResult(tools=manager.get_all_tools(client_id=_effective_client_id()))
 
     async def handle_call_tool(
         ctx: Any, params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        return await manager.call_tool(params.name, params.arguments)
+        return await manager.call_tool(
+            params.name, params.arguments, client_id=_effective_client_id()
+        )
 
     async def handle_list_resources(
         ctx: Any, params: types.PaginatedRequestParams | None
     ) -> types.ListResourcesResult:
-        return types.ListResourcesResult(resources=manager.get_all_resources())
+        return types.ListResourcesResult(
+            resources=manager.get_all_resources(client_id=_effective_client_id())
+        )
 
     async def handle_read_resource(
         ctx: Any, params: types.ReadResourceRequestParams
     ) -> types.ReadResourceResult:
-        return await manager.read_resource(str(params.uri))
+        return await manager.read_resource(str(params.uri), client_id=_effective_client_id())
 
     async def handle_list_prompts(
         ctx: Any, params: types.PaginatedRequestParams | None
     ) -> types.ListPromptsResult:
-        return types.ListPromptsResult(prompts=manager.get_all_prompts())
+        return types.ListPromptsResult(
+            prompts=manager.get_all_prompts(client_id=_effective_client_id())
+        )
 
     async def handle_get_prompt(
         ctx: Any, params: types.GetPromptRequestParams
     ) -> types.GetPromptResult:
-        return await manager.get_prompt(params.name, params.arguments)
+        return await manager.get_prompt(
+            params.name, params.arguments, client_id=_effective_client_id()
+        )
 
     return Server(
         name="unified-mcp",

@@ -34,9 +34,9 @@
     }
 
     .container {
-      max-width: 1120px;
+      max-width: 1280px;
       margin: 0 auto;
-      padding: 28px 20px 64px;
+      padding: 24px 20px 64px;
     }
 
     header {
@@ -45,8 +45,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      margin-bottom: 24px;
-      padding-bottom: 20px;
+      margin-bottom: 20px;
+      padding-bottom: 18px;
       border-bottom: 1px solid var(--border);
     }
 
@@ -85,6 +85,7 @@
       display: flex;
       gap: 10px;
       align-items: center;
+      flex-wrap: wrap;
     }
 
     button {
@@ -119,82 +120,263 @@
 
     .btn-sm { padding: 5px 10px; font-size: 12px; }
 
-    .endpoints-bar {
+    /* Master-Detail Workspace Layout */
+    .workspace {
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .sidebar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      position: sticky;
+      top: 20px;
+    }
+
+    .sidebar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .sidebar-header h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .tool-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .tool-item {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 11px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .tool-item:hover {
+      border-color: #3a4c73;
+      background: #101725;
+    }
+
+    .tool-item.active {
+      border-color: var(--primary);
+      background: rgba(79, 140, 255, 0.1);
+      box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.25);
+    }
+
+    .tool-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .tool-item-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .tool-item-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .kind-pill {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: #93c5fd;
+      border: 1px solid var(--border);
+    }
+
+    .main-pane {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .tool-hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+    }
+
+    .tool-hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .tool-hero-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .tool-hero-title h2 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .tool-hero-desc {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .tool-hero-paths {
+      margin-top: 10px;
       display: flex;
       flex-wrap: wrap;
       gap: 10px;
-      margin-bottom: 20px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .tool-hero-paths code {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #cbd5e1;
+      background: var(--bg);
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      word-break: break-all;
+    }
+
+    .tool-hero-controls {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
     }
 
     .endpoint-chip {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      background: var(--surface);
+      background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 6px 12px;
+      padding: 5px 10px;
       font-size: 12px;
     }
 
     .endpoint-chip .label { color: var(--muted); font-weight: 600; }
-    .endpoint-chip code { font-family: var(--mono); color: #93c5fd; }
+    .endpoint-chip code { font-family: var(--mono); color: #93c5fd; font-size: 11px; }
 
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-
-    .stat-card {
-      background: var(--surface);
+    .access-mode-group {
+      display: inline-flex;
+      background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px 16px;
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
     }
 
-    .stat-card .stat-label {
-      font-size: 12px;
+    .access-mode-btn {
+      border: none;
+      background: transparent;
       color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 6px;
     }
 
-    .stat-card .stat-value {
-      font-size: 26px;
-      font-weight: 700;
-      margin-top: 4px;
+    .access-mode-btn.active {
+      background: var(--primary);
+      color: #fff;
     }
 
-    .section-header {
+    .toolbar {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 14px;
+      gap: 12px;
     }
 
-    .section-header h2 {
-      margin: 0;
-      font-size: 16px;
-      font-weight: 600;
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .pill-btn {
+      padding: 5px 11px;
+      font-size: 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+
+    .pill-btn.active {
+      background: rgba(79, 140, 255, 0.18);
+      color: #93c5fd;
+      border-color: var(--primary);
     }
 
     .server-list {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
     }
 
     .server-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px 18px;
-      transition: border-color 0.15s;
+      padding: 14px 16px;
+      transition: border-color 0.15s, opacity 0.15s;
     }
 
     .server-card:hover { border-color: #334366; }
+    .server-card.dimmed { opacity: 0.62; }
 
     .server-top {
       display: flex;
@@ -212,13 +394,13 @@
     }
 
     .server-name {
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 600;
     }
 
     .server-id {
       font-family: var(--mono);
-      font-size: 12px;
+      font-size: 11px;
       color: var(--muted);
       background: var(--surface-2);
       padding: 2px 7px;
@@ -233,7 +415,7 @@
       font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      padding: 3px 8px;
+      padding: 2px 8px;
       border-radius: 999px;
     }
 
@@ -252,19 +434,24 @@
       color: #93c5fd;
     }
 
+    .software-badge {
+      background: rgba(124, 58, 237, 0.18);
+      color: #c4b5fd;
+    }
+
     .server-meta {
       margin-top: 8px;
-      font-size: 13px;
+      font-size: 12px;
       color: var(--muted);
       display: flex;
       flex-wrap: wrap;
-      gap: 14px;
+      gap: 12px;
       align-items: center;
     }
 
     .server-meta code {
       font-family: var(--mono);
-      font-size: 12px;
+      font-size: 11px;
       color: #cbd5e1;
       background: var(--bg);
       padding: 2px 7px;
@@ -298,6 +485,7 @@
       display: inline-block;
       width: 38px;
       height: 22px;
+      flex-shrink: 0;
     }
     .switch input { opacity: 0; width: 0; height: 0; }
     .slider {
@@ -319,62 +507,57 @@
       transition: 0.2s;
       border-radius: 50%;
     }
-    input:checked + .slider { background: var(--primary); }
+    input:checked + .slider { background: var(--success); }
     input:checked + .slider:before { transform: translateX(16px); }
 
-    details.capabilities {
+    .drawer {
       margin-top: 12px;
+      padding-top: 12px;
       border-top: 1px solid var(--border);
-      padding-top: 10px;
+      display: none;
     }
-
-    details.capabilities summary {
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--muted);
-      user-select: none;
-    }
-
-    details.capabilities summary:hover { color: var(--text); }
+    .drawer.open { display: block; }
 
     .cap-grid {
-      margin-top: 10px;
       display: grid;
-      gap: 8px;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
     }
 
-    .cap-item {
+    .cap-box {
       background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 8px 10px;
+      padding: 10px 12px;
+    }
+
+    .cap-box h4 {
+      margin: 0 0 8px;
+      font-size: 12px;
+      text-transform: uppercase;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+
+    .cap-item {
+      padding: 6px 0;
+      border-top: 1px solid rgba(37, 48, 71, 0.6);
       font-size: 12px;
     }
-
-    .cap-item .cap-name {
-      font-family: var(--mono);
-      color: #93c5fd;
-      font-weight: 600;
-    }
-
-    .cap-item .cap-desc {
-      color: var(--muted);
-      margin-top: 2px;
-    }
+    .cap-item:first-of-type { border-top: none; padding-top: 0; }
+    .cap-item code { font-family: var(--mono); color: #93c5fd; }
+    .cap-item .cap-desc { color: var(--muted); margin-top: 2px; }
 
     .empty-state {
       text-align: center;
-      padding: 54px 20px;
+      padding: 40px 20px;
       background: var(--surface);
       border: 1px dashed var(--border);
       border-radius: var(--radius);
       color: var(--muted);
     }
 
-    .empty-state h3 { margin: 0 0 8px; color: var(--text); font-size: 16px; }
-
-    /* Modal */
+    /* Modals */
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -382,36 +565,30 @@
       display: none;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      padding: 18px;
       z-index: 100;
     }
-
     .modal-backdrop.open { display: flex; }
 
     .modal {
       width: 100%;
-      max-width: 560px;
+      max-width: 580px;
       max-height: 90vh;
       overflow-y: auto;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: 14px;
       padding: 22px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
+
+    .modal-lg { max-width: 760px; }
 
     .modal h3 { margin: 0 0 16px; font-size: 18px; }
 
-    .form-grid {
-      display: grid;
-      gap: 14px;
-    }
-
-    .form-row-2 {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-    }
+    .form-grid { display: grid; gap: 13px; }
+    .form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 600px) { .form-row-2 { grid-template-columns: 1fr; } }
 
     label.field {
       display: flex;
@@ -428,7 +605,7 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       color: var(--text);
-      padding: 9px 11px;
+      padding: 8px 11px;
       font-size: 13px;
       font-family: inherit;
     }
@@ -485,8 +662,127 @@
       pointer-events: none;
       z-index: 200;
     }
-
     .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Auto-Detect Modal */
+    .runtime-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .runtime-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+    }
+
+    .runtime-pill.ok {
+      border-color: rgba(34, 197, 94, 0.35);
+      background: rgba(34, 197, 94, 0.1);
+      color: #86efac;
+    }
+
+    .detect-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .detect-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 11px 12px;
+    }
+
+    .detect-item-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .detect-item-body { min-width: 0; flex: 1; }
+    .detect-item-header { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+    .detect-item-name { font-weight: 600; font-size: 14px; }
+    .detect-source {
+      font-size: 11px;
+      color: #c4b5fd;
+      background: rgba(124, 58, 237, 0.18);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .detect-warn {
+      font-size: 11px;
+      color: #fcd34d;
+      background: rgba(245, 158, 11, 0.15);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .detect-desc { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .detect-cmd {
+      margin-top: 5px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #93c5fd;
+      word-break: break-all;
+    }
+    .detect-hint { margin-top: 4px; font-size: 11px; color: #fcd34d; }
+    .detect-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .tab-btn {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      color: var(--muted);
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .tab-btn:hover { background: transparent; color: var(--text); }
+    .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+    .detect-scroll {
+      max-height: 46vh;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    pre.snippet-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #93c5fd;
+      overflow-x: auto;
+      margin: 0;
+    }
   </style>
 </head>
 <body>
@@ -501,42 +797,49 @@
       </div>
       <div class="header-actions">
         <button id="refreshBtn" onclick="loadAll()">Refresh</button>
+        <button onclick="openAIToolDetectModal()">Auto-Detect AI Tools</button>
+        <button onclick="openDetectModal('computer')">Auto-Detect Software</button>
         <button class="btn-primary" onclick="openAddModal()">+ Add MCP Server</button>
       </div>
     </header>
 
-    <div class="endpoints-bar" id="endpointsBar"></div>
+    <div class="workspace">
+      <!-- Left Sidebar: AI Coding Tools -->
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <h2>AI Coding Tools</h2>
+          <div style="display:flex;gap:6px;">
+            <button class="btn-sm" onclick="autoRegisterAITools()" title="Scan & add installed AI coding tools">Scan</button>
+            <button class="btn-sm btn-primary" onclick="openAddAIToolModal()">+ Add</button>
+          </div>
+        </div>
+        <div id="aiToolList" class="tool-list">
+          <div style="font-size:12px;color:var(--muted);padding:12px 0;">Detecting installed AI tools…</div>
+        </div>
+      </aside>
 
-    <div class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-label">MCP Servers</div>
-        <div class="stat-value" id="statServers">0</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Connected</div>
-        <div class="stat-value" id="statConnected">0</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Unified Tools</div>
-        <div class="stat-value" id="statTools">0</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Resources</div>
-        <div class="stat-value" id="statResources">0</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Prompts</div>
-        <div class="stat-value" id="statPrompts">0</div>
-      </div>
-    </div>
+      <!-- Right Main Pane: Selected AI Tool & its Software / MCP Connections -->
+      <main class="main-pane">
+        <div id="selectedToolHero" class="tool-hero"></div>
 
-    <div class="section-header">
-      <h2>Downstream MCP Servers</h2>
+        <div class="toolbar">
+          <div class="filter-pills">
+            <button class="pill-btn active" id="pillAll" onclick="setConnectionFilter('all')">All Software &amp; MCP</button>
+            <button class="pill-btn" id="pillAllowed" onclick="setConnectionFilter('allowed')">Enabled for Tool</button>
+            <button class="pill-btn" id="pillServers" onclick="setConnectionFilter('servers')">MCP Servers</button>
+            <button class="pill-btn" id="pillSoftware" onclick="setConnectionFilter('software')">Local Software</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex:1;max-width:320px;">
+            <input type="text" id="connectionSearch" placeholder="Filter software or MCP servers…" oninput="renderConnections()" />
+          </div>
+        </div>
+
+        <div id="connectionsList" class="server-list"></div>
+      </main>
     </div>
-    <div id="serverList" class="server-list"></div>
   </div>
 
-  <!-- Add / Edit Modal -->
+  <!-- Add / Edit MCP Server Modal -->
   <div id="modalBackdrop" class="modal-backdrop">
     <div class="modal">
       <h3 id="modalTitle">Add MCP Server</h3>
@@ -612,18 +915,141 @@
     </div>
   </div>
 
+  <!-- Add / Edit AI Coding Tool Modal -->
+  <div id="aiToolBackdrop" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="aiToolModalTitle">Add AI Coding Tool</h3>
+      <form id="aiToolForm" class="form-grid" onsubmit="handleAIToolSubmit(event)">
+        <div class="form-row-2">
+          <label class="field">
+            Display Name *
+            <input type="text" id="aiName" required placeholder="e.g. Grok Build" oninput="autoAISlug()" />
+          </label>
+          <label class="field">
+            Tool ID *
+            <input type="text" id="aiId" required placeholder="e.g. grok-build" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]*" />
+          </label>
+        </div>
+        <div class="form-row-2">
+          <label class="field">
+            Type
+            <select id="aiKind">
+              <option value="ide">IDE / Editor</option>
+              <option value="cli">CLI Agent</option>
+              <option value="desktop">Desktop App</option>
+            </select>
+          </label>
+          <label class="field">
+            MCP Config Format
+            <select id="aiConfigFormat">
+              <option value="mcpServers">mcpServers (Cursor / Antigravity / Claude)</option>
+              <option value="vscode_mcp">servers (VS Code mcp.json)</option>
+              <option value="claude_code">mcpServers (Claude Code .claude.json)</option>
+              <option value="gemini_settings">mcpServers (Gemini CLI settings.json)</option>
+              <option value="zed">context_servers (Zed settings.json)</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          Executable Path (optional)
+          <input type="text" id="aiExecutable" placeholder="e.g. C:\Users\...\Cursor.exe" />
+        </label>
+        <label class="field">
+          MCP Config File Path (optional, used for Sync)
+          <input type="text" id="aiConfigPath" placeholder="e.g. C:\Users\me\.cursor\mcp.json" />
+        </label>
+        <label class="field">
+          Description
+          <input type="text" id="aiDescription" placeholder="Optional description" />
+        </label>
+        <div id="aiFormError" class="form-error"></div>
+        <div class="modal-footer">
+          <button type="button" onclick="closeAIToolModal()">Cancel</button>
+          <button type="submit" class="btn-primary">Save AI Tool</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Auto-Detect AI Tools Modal -->
+  <div id="aiDetectBackdrop" class="modal-backdrop">
+    <div class="modal modal-lg">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">
+        <h3 style="margin:0;">Auto-Detect Installed AI Coding Tools</h3>
+        <button class="btn-sm" onclick="runAIToolDetect()">Rescan</button>
+      </div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:14px;">
+        Detects installed AI-powered coding tools (Antigravity, Cursor, Grok Build, Claude Code, VS Code, Windsurf, Gemini CLI, Codex CLI, Zed, OpenCode, etc.).
+      </div>
+      <div id="aiDetectContent" class="detect-scroll">Scanning your machine…</div>
+      <div class="modal-footer">
+        <button type="button" onclick="closeAIToolDetectModal()">Close</button>
+        <button type="button" id="importAIToolsBtn" class="btn-primary" onclick="importSelectedAITools()" disabled>
+          Add Selected (0)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auto-Detect Software & MCP Configs Modal -->
+  <div id="detectBackdrop" class="modal-backdrop">
+    <div class="modal modal-lg">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">
+        <h3 style="margin:0;">Auto-Detect Software &amp; MCP Configs</h3>
+        <button class="btn-sm" onclick="runDetect()">Rescan</button>
+      </div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:14px;">
+        Scans installed local software and existing MCP client configs so you can expose them via MCP.
+      </div>
+      <div id="detectContent">Scanning your system…</div>
+      <div class="modal-footer">
+        <button type="button" onclick="closeDetectModal()">Close</button>
+        <button type="button" id="importSelectedBtn" class="btn-primary" onclick="importSelectedDetected()" disabled>
+          Add Selected (0)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Config Snippet Modal -->
+  <div id="snippetBackdrop" class="modal-backdrop">
+    <div class="modal">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+        <h3 style="margin:0;" id="snippetTitle">MCP Config Snippet</h3>
+        <button class="btn-sm" onclick="copySnippet()">Copy JSON</button>
+      </div>
+      <div id="snippetPath" style="font-size:12px;color:var(--muted);margin-bottom:10px;"></div>
+      <pre id="snippetPre" class="snippet-box"></pre>
+      <div class="modal-footer">
+        <button type="button" onclick="closeSnippetModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
     let serversCache = [];
+    let softwareCache = [];
+    let aiToolsCache = [];
+    let selectedToolId = null;
+    let connectionFilter = 'all';
     let editingId = null;
+    let editingAIToolId = null;
+    let detectData = null;
+    let activeDetectTab = 'computer';
+    let detectSearch = '';
+    let showSystemUtilities = false;
+    let detectedItems = [];
+    let detectedAITools = [];
+    let didInitialAutoScan = false;
 
     function showToast(msg) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.classList.add('show');
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+      window._toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
     }
 
     function escapeHtml(str) {
@@ -658,10 +1084,34 @@
 
     async function loadAll() {
       try {
-        const [info, servers] = await Promise.all([api('/api/info'), api('/api/servers')]);
+        const [info, servers, software, aiTools] = await Promise.all([
+          api('/api/info'),
+          api('/api/servers'),
+          api('/api/software'),
+          api('/api/ai-tools'),
+        ]);
         serversCache = servers;
+        softwareCache = software;
+        aiToolsCache = aiTools;
+
+        if (!didInitialAutoScan && aiToolsCache.length === 0) {
+          didInitialAutoScan = true;
+          const res = await api('/api/ai-tools/auto-register', { method: 'POST' });
+          if (res.added && res.added.length > 0) {
+            aiToolsCache = await api('/api/ai-tools');
+            showToast(`Auto-detected ${res.added.length} AI coding tool(s)`);
+          }
+        }
+        didInitialAutoScan = true;
+
+        if (!selectedToolId || !aiToolsCache.some(t => t.id === selectedToolId)) {
+          selectedToolId = aiToolsCache.length > 0 ? aiToolsCache[0].id : null;
+        }
+
         renderInfo(info);
-        renderServers(servers);
+        renderAITools();
+        renderSelectedToolHero();
+        renderConnections();
       } catch (err) {
         showToast(err.message);
       }
@@ -669,134 +1119,690 @@
 
     function renderInfo(info) {
       document.getElementById('subtitle').textContent =
-        `v${info.version} · Mode: ${info.transport_mode} · Config: ${info.config_path}`;
-
-      document.getElementById('statServers').textContent = info.stats.total_servers;
-      document.getElementById('statConnected').textContent = info.stats.connected_servers;
-      document.getElementById('statTools').textContent = info.stats.total_tools;
-      document.getElementById('statResources').textContent = info.stats.total_resources;
-      document.getElementById('statPrompts').textContent = info.stats.total_prompts;
-
-      const bar = document.getElementById('endpointsBar');
-      const origin = window.location.origin;
-      const chips = [];
-      if (info.mcp_endpoints.streamable_http) {
-        const url = origin + info.mcp_endpoints.streamable_http;
-        chips.push(`
-          <div class="endpoint-chip">
-            <span class="label">Streamable HTTP</span>
-            <code>${escapeHtml(url)}</code>
-            <button class="btn-sm" onclick="copyText('${escapeHtml(url)}')">Copy</button>
-          </div>
-        `);
-      }
-      if (info.mcp_endpoints.sse) {
-        const url = origin + info.mcp_endpoints.sse;
-        chips.push(`
-          <div class="endpoint-chip">
-            <span class="label">Legacy SSE</span>
-            <code>${escapeHtml(url)}</code>
-            <button class="btn-sm" onclick="copyText('${escapeHtml(url)}')">Copy</button>
-          </div>
-        `);
-      }
-      if (!chips.length) {
-        chips.push(`
-          <div class="endpoint-chip">
-            <span class="label">MCP Transport</span>
-            <code>stdio (active on parent process)</code>
-          </div>
-        `);
-      }
-      bar.innerHTML = chips.join('');
+        `v${info.version} · ${info.stats.total_ai_tools ?? 0} AI Tools · ${info.stats.connected_servers}/${info.stats.total_servers} MCP Servers · ${info.stats.total_software ?? 0} Local Apps`;
     }
 
-    function renderServers(servers) {
-      const list = document.getElementById('serverList');
-      if (!servers.length) {
-        list.innerHTML = `
-          <div class="empty-state">
-            <h3>No downstream MCP servers configured yet</h3>
-            <p>Add a stdio, Streamable HTTP, or SSE MCP server to expose its tools through the unified endpoint.</p>
-            <button class="btn-primary" onclick="openAddModal()">+ Add Your First MCP Server</button>
+    function getSelectedTool() {
+      return aiToolsCache.find(t => t.id === selectedToolId) || null;
+    }
+
+    function isServerAllowedForTool(tool, serverId) {
+      if (!tool) return true;
+      if (tool.access_mode === 'all') return true;
+      return (tool.allowed_servers || []).includes(serverId);
+    }
+
+    function isSoftwareAllowedForTool(tool, appId) {
+      if (!tool) return true;
+      if (tool.access_mode === 'all') return true;
+      return (tool.allowed_software || []).includes(appId);
+    }
+
+    function countToolConnections(tool) {
+      const enabledServers = serversCache.filter(s => s.config.enabled);
+      const enabledSoftware = softwareCache.filter(a => a.enabled);
+      const total = enabledServers.length + enabledSoftware.length;
+      if (tool.access_mode === 'all') {
+        return { active: total, total, all: true };
+      }
+      const activeSrv = enabledServers.filter(s => (tool.allowed_servers || []).includes(s.config.id)).length;
+      const activeSw = enabledSoftware.filter(a => (tool.allowed_software || []).includes(a.id)).length;
+      return { active: activeSrv + activeSw, total, all: false };
+    }
+
+    function selectAITool(toolId) {
+      selectedToolId = toolId;
+      renderAITools();
+      renderSelectedToolHero();
+      renderConnections();
+    }
+
+    function renderAITools() {
+      const container = document.getElementById('aiToolList');
+      if (!aiToolsCache.length) {
+        container.innerHTML = `
+          <div class="empty-state" style="padding:20px 12px;">
+            <div style="font-size:13px;margin-bottom:10px;">No AI coding tools added yet.</div>
+            <button class="btn-sm btn-primary" onclick="autoRegisterAITools()">Auto-Detect AI Tools</button>
           </div>
         `;
         return;
       }
 
-      list.innerHTML = servers.map(s => {
-        const cfg = s.config;
-        const target = cfg.transport === 'stdio'
-          ? [cfg.command, ...(cfg.args || [])].filter(Boolean).join(' ')
-          : (cfg.url || '');
-
-        const capCount = s.tools.length + s.resources.length + s.prompts.length;
-
+      container.innerHTML = aiToolsCache.map(tool => {
+        const activeClass = tool.id === selectedToolId ? 'active' : '';
+        const counts = countToolConnections(tool);
+        const accessText = counts.all ? `All (${counts.total})` : `${counts.active} / ${counts.total} enabled`;
         return `
-          <div class="server-card">
-            <div class="server-top">
-              <div class="server-title-row">
-                <span class="server-name">${escapeHtml(cfg.name)}</span>
-                <span class="server-id">${escapeHtml(cfg.id)}</span>
-                <span class="badge status-${escapeHtml(s.status)}">
-                  <span class="badge-dot"></span>${escapeHtml(s.status)}
-                </span>
-                <span class="badge transport-badge">${escapeHtml(cfg.transport)}</span>
-              </div>
-              <div class="server-actions">
-                <label class="switch" title="${cfg.enabled ? 'Disable server' : 'Enable server'}">
-                  <input type="checkbox" ${cfg.enabled ? 'checked' : ''} onchange="toggleServer('${escapeHtml(cfg.id)}', this.checked)" />
-                  <span class="slider"></span>
-                </label>
-                <button class="btn-sm" onclick="reconnectServer('${escapeHtml(cfg.id)}')" ${cfg.enabled ? '' : 'disabled'}>Reconnect</button>
-                <button class="btn-sm" onclick="openEditModal('${escapeHtml(cfg.id)}')">Edit</button>
-                <button class="btn-sm btn-danger" onclick="deleteServer('${escapeHtml(cfg.id)}')">Delete</button>
-              </div>
+          <div class="tool-item ${activeClass}" onclick="selectAITool('${escapeHtml(tool.id)}')">
+            <div class="tool-item-top">
+              <span class="tool-item-name">${escapeHtml(tool.name)}</span>
+              <span class="kind-pill">${escapeHtml(tool.kind)}</span>
             </div>
-
-            <div class="server-meta">
-              <code>${escapeHtml(target)}</code>
-              ${cfg.description ? `<span>${escapeHtml(cfg.description)}</span>` : ''}
+            <div class="tool-item-meta">
+              <span>${tool.installed ? 'Installed' : 'Custom'}</span>
+              <span>${escapeHtml(accessText)}</span>
             </div>
-
-            ${s.error ? `<div class="error-box">${escapeHtml(s.error)}</div>` : ''}
-
-            <details class="capabilities">
-              <summary>
-                Capabilities: ${s.tools.length} tools · ${s.resources.length} resources · ${s.prompts.length} prompts
-              </summary>
-              <div class="cap-grid">
-                ${capCount === 0 ? '<div class="cap-item"><span class="cap-desc">No capabilities discovered (server disconnected or exposes none).</span></div>' : ''}
-                ${s.tools.map(t => `
-                  <div class="cap-item">
-                    <div class="cap-name">Tool · ${escapeHtml(t.unified_name)}</div>
-                    ${t.description ? `<div class="cap-desc">${escapeHtml(t.description)}</div>` : ''}
-                  </div>
-                `).join('')}
-                ${s.resources.map(r => `
-                  <div class="cap-item">
-                    <div class="cap-name">Resource · ${escapeHtml(r.uri)}</div>
-                    ${r.description ? `<div class="cap-desc">${escapeHtml(r.description)}</div>` : ''}
-                  </div>
-                `).join('')}
-                ${s.prompts.map(p => `
-                  <div class="cap-item">
-                    <div class="cap-name">Prompt · ${escapeHtml(p.unified_name)}</div>
-                    ${p.description ? `<div class="cap-desc">${escapeHtml(p.description)}</div>` : ''}
-                  </div>
-                `).join('')}
-              </div>
-            </details>
           </div>
         `;
       }).join('');
     }
 
+    function renderSelectedToolHero() {
+      const hero = document.getElementById('selectedToolHero');
+      const tool = getSelectedTool();
+      if (!tool) {
+        hero.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <h2 style="margin:0 0 4px;font-size:18px;">Select or Auto-Detect an AI Coding Tool</h2>
+              <div style="font-size:13px;color:var(--muted);">Choose an AI-powered coding tool on the left to manage which software and MCP servers it can connect to.</div>
+            </div>
+            <button class="btn-primary" onclick="autoRegisterAITools()">Auto-Detect Installed AI Tools</button>
+          </div>
+        `;
+        return;
+      }
+
+      const endpointUrl = `${window.location.origin}/clients/${tool.id}/mcp`;
+      const counts = countToolConnections(tool);
+
+      hero.innerHTML = `
+        <div class="tool-hero-top">
+          <div>
+            <div class="tool-hero-title">
+              <h2>${escapeHtml(tool.name)}</h2>
+              <span class="kind-pill">${escapeHtml(tool.kind)}</span>
+              <span class="badge ${tool.installed ? 'status-connected' : 'status-disconnected'}">
+                <span class="badge-dot"></span>${tool.installed ? 'Detected' : 'Manual'}
+              </span>
+            </div>
+            <div class="tool-hero-desc">
+              ${escapeHtml(tool.description || 'Manage which software and MCP servers this AI coding tool can access.')}
+              · <strong>${counts.active}</strong> of <strong>${counts.total}</strong> enabled connections active
+            </div>
+            <div class="tool-hero-paths">
+              ${tool.executable ? `<span>Exe: <code>${escapeHtml(tool.executable)}</code></span>` : ''}
+              ${tool.config_path ? `<span>Config: <code>${escapeHtml(tool.config_path)}</code></span>` : ''}
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn-sm" onclick="openEditAIToolModal('${escapeHtml(tool.id)}')">Edit Tool</button>
+            <button class="btn-sm btn-danger" onclick="deleteAITool('${escapeHtml(tool.id)}')">Remove</button>
+          </div>
+        </div>
+
+        <div class="tool-hero-controls">
+          <div class="endpoint-chip">
+            <span class="label">Tool MCP Endpoint</span>
+            <code>${escapeHtml(endpointUrl)}</code>
+            <button class="btn-sm" onclick="copyText('${escapeHtml(endpointUrl)}')">Copy</button>
+          </div>
+
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <div class="access-mode-group" title="Control whether this AI tool sees all enabled software or only your selected items">
+              <button class="access-mode-btn ${tool.access_mode === 'all' ? 'active' : ''}" onclick="setToolAccessMode('all')">Allow All</button>
+              <button class="access-mode-btn ${tool.access_mode === 'selected' ? 'active' : ''}" onclick="setToolAccessMode('selected')">Selected Only</button>
+            </div>
+            <button class="btn-sm" onclick="viewToolSnippet('${escapeHtml(tool.id)}')">View JSON</button>
+            <button class="btn-sm btn-primary" onclick="syncToolConfig('${escapeHtml(tool.id)}', 'unified')">Sync UnifiedMCP</button>
+            <button class="btn-sm" onclick="syncToolConfig('${escapeHtml(tool.id)}', 'direct')" title="Write selected MCP servers directly to this tool's config file">Sync Direct</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function setConnectionFilter(filter) {
+      connectionFilter = filter;
+      document.querySelectorAll('.pill-btn').forEach(b => b.classList.remove('active'));
+      const map = { all: 'pillAll', allowed: 'pillAllowed', servers: 'pillServers', software: 'pillSoftware' };
+      document.getElementById(map[filter])?.classList.add('active');
+      renderConnections();
+    }
+
+    function renderConnections() {
+      const container = document.getElementById('connectionsList');
+      const tool = getSelectedTool();
+      const q = (document.getElementById('connectionSearch')?.value || '').trim().toLowerCase();
+
+      const items = [];
+      for (const s of serversCache) {
+        items.push({
+          kind: 'server',
+          id: s.config.id,
+          name: s.config.name,
+          description: s.config.description,
+          enabledGlobally: s.config.enabled,
+          allowedForTool: isServerAllowedForTool(tool, s.config.id),
+          data: s,
+        });
+      }
+      for (const app of softwareCache) {
+        items.push({
+          kind: 'software',
+          id: app.id,
+          name: app.name,
+          description: app.description,
+          enabledGlobally: app.enabled,
+          allowedForTool: isSoftwareAllowedForTool(tool, app.id),
+          data: app,
+        });
+      }
+
+      const filtered = items.filter(item => {
+        if (connectionFilter === 'servers' && item.kind !== 'server') return false;
+        if (connectionFilter === 'software' && item.kind !== 'software') return false;
+        if (connectionFilter === 'allowed' && !(item.enabledGlobally && item.allowedForTool)) return false;
+        if (q) {
+          const hay = `${item.name} ${item.id} ${item.description}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = `
+          <div class="empty-state">
+            No matching software or MCP servers found.<br/><br/>
+            <button class="btn-sm" onclick="openDetectModal('computer')">Auto-Detect Software</button>
+            <button class="btn-sm btn-primary" onclick="openAddModal()">+ Add MCP Server</button>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map(item => {
+        if (item.kind === 'server') {
+          const s = item.data;
+          const c = s.config;
+          const target = c.transport === 'stdio'
+            ? `${c.command} ${(c.args || []).join(' ')}`.trim()
+            : c.url;
+          const isAllowed = tool ? (item.enabledGlobally && item.allowedForTool) : item.enabledGlobally;
+
+          return `
+            <div class="server-card ${isAllowed ? '' : 'dimmed'}">
+              <div class="server-top">
+                <div class="server-title-row">
+                  ${tool ? `
+                    <label class="switch" title="Allow ${escapeHtml(tool.name)} to connect to ${escapeHtml(c.name)}">
+                      <input type="checkbox" ${isAllowed ? 'checked' : ''} onchange="toggleToolAccess('server', '${escapeHtml(c.id)}', this.checked)" />
+                      <span class="slider"></span>
+                    </label>
+                  ` : ''}
+                  <span class="server-name">${escapeHtml(c.name)}</span>
+                  <span class="server-id">${escapeHtml(c.id)}</span>
+                  <span class="badge transport-badge">${escapeHtml(c.transport)}</span>
+                  <span class="badge status-${escapeHtml(s.status)}">
+                    <span class="badge-dot"></span>${escapeHtml(s.status)}
+                  </span>
+                </div>
+                <div class="server-actions">
+                  <button class="btn-sm" onclick="toggleCapabilities('${escapeHtml(c.id)}')">
+                    Tools (${s.tools.length})
+                  </button>
+                  <button class="btn-sm" onclick="reconnectServer('${escapeHtml(c.id)}')" ${c.enabled ? '' : 'disabled'}>Reconnect</button>
+                  <button class="btn-sm" onclick="openEditModal('${escapeHtml(c.id)}')">Edit</button>
+                  <button class="btn-sm btn-danger" onclick="deleteServer('${escapeHtml(c.id)}')">Delete</button>
+                </div>
+              </div>
+              <div class="server-meta">
+                <code>${escapeHtml(target)}</code>
+                ${c.description ? `<span>${escapeHtml(c.description)}</span>` : ''}
+                ${!c.enabled ? `<span style="color:#fcd34d;">Globally disabled</span>` : ''}
+              </div>
+              ${s.error ? `<div class="error-box">${escapeHtml(s.error)}</div>` : ''}
+              <div class="drawer" id="drawer-${escapeHtml(c.id)}">
+                <div class="cap-grid">
+                  <div class="cap-box">
+                    <h4>Tools (${s.tools.length})</h4>
+                    ${s.tools.length ? s.tools.map(t => `
+                      <div class="cap-item">
+                        <code>${escapeHtml(t.unified_name)}</code>
+                        ${t.description ? `<div class="cap-desc">${escapeHtml(t.description)}</div>` : ''}
+                      </div>
+                    `).join('') : '<div class="cap-desc">No tools discovered.</div>'}
+                  </div>
+                  <div class="cap-box">
+                    <h4>Resources (${s.resources.length})</h4>
+                    ${s.resources.length ? s.resources.map(r => `
+                      <div class="cap-item">
+                        <code>${escapeHtml(r.uri)}</code>
+                        ${r.description ? `<div class="cap-desc">${escapeHtml(r.description)}</div>` : ''}
+                      </div>
+                    `).join('') : '<div class="cap-desc">No resources discovered.</div>'}
+                  </div>
+                  <div class="cap-box">
+                    <h4>Prompts (${s.prompts.length})</h4>
+                    ${s.prompts.length ? s.prompts.map(p => `
+                      <div class="cap-item">
+                        <code>${escapeHtml(p.unified_name)}</code>
+                        ${p.description ? `<div class="cap-desc">${escapeHtml(p.description)}</div>` : ''}
+                      </div>
+                    `).join('') : '<div class="cap-desc">No prompts discovered.</div>'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        } else {
+          const app = item.data;
+          const isAllowed = tool ? (item.enabledGlobally && item.allowedForTool) : item.enabledGlobally;
+          const cliBadge = app.cli_executable ? `<span class="badge transport-badge">CLI Ready</span>` : '';
+          return `
+            <div class="server-card ${isAllowed ? '' : 'dimmed'}">
+              <div class="server-top">
+                <div class="server-title-row">
+                  ${tool ? `
+                    <label class="switch" title="Allow ${escapeHtml(tool.name)} to use ${escapeHtml(app.name)} via MCP">
+                      <input type="checkbox" ${isAllowed ? 'checked' : ''} onchange="toggleToolAccess('software', '${escapeHtml(app.id)}', this.checked)" />
+                      <span class="slider"></span>
+                    </label>
+                  ` : ''}
+                  <span class="server-name">${escapeHtml(app.name)}</span>
+                  <span class="server-id">${escapeHtml(app.id)}</span>
+                  <span class="badge software-badge">Local Software</span>
+                  ${cliBadge}
+                </div>
+                <div class="server-actions">
+                  <button class="btn-sm" onclick="launchSoftware('${escapeHtml(app.id)}')" ${app.enabled ? '' : 'disabled'}>Launch</button>
+                  <button class="btn-sm btn-danger" onclick="deleteSoftware('${escapeHtml(app.id)}')">Remove</button>
+                </div>
+              </div>
+              <div class="server-meta">
+                <code>${escapeHtml(app.executable)}</code>
+                ${app.cli_executable ? `<span>CLI: <code>${escapeHtml(app.cli_executable)}</code></span>` : ''}
+                ${app.version ? `<span>v${escapeHtml(app.version)}</span>` : ''}
+              </div>
+            </div>
+          `;
+        }
+      }).join('');
+    }
+
+    async function setToolAccessMode(mode) {
+      const tool = getSelectedTool();
+      if (!tool) return;
+      try {
+        const payload = { access_mode: mode };
+        if (mode === 'selected' && tool.access_mode === 'all') {
+          payload.allowed_servers = serversCache.filter(s => s.config.enabled).map(s => s.config.id);
+          payload.allowed_software = softwareCache.filter(a => a.enabled).map(a => a.id);
+        }
+        await api(`/api/ai-tools/${encodeURIComponent(tool.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        await loadAll();
+        showToast(mode === 'all' ? `${tool.name}: Allowing all enabled software` : `${tool.name}: Custom selection mode`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function toggleToolAccess(kind, itemId, allowed) {
+      const tool = getSelectedTool();
+      if (!tool) return;
+      try {
+        let allowedServers = tool.access_mode === 'all'
+          ? serversCache.filter(s => s.config.enabled).map(s => s.config.id)
+          : [...(tool.allowed_servers || [])];
+        let allowedSoftware = tool.access_mode === 'all'
+          ? softwareCache.filter(a => a.enabled).map(a => a.id)
+          : [...(tool.allowed_software || [])];
+
+        if (kind === 'server') {
+          if (allowed) {
+            if (!allowedServers.includes(itemId)) allowedServers.push(itemId);
+            const srv = serversCache.find(s => s.config.id === itemId);
+            if (srv && !srv.config.enabled) {
+              await api(`/api/servers/${encodeURIComponent(itemId)}/toggle`, {
+                method: 'POST',
+                body: JSON.stringify({ enabled: true }),
+              });
+            }
+          } else {
+            allowedServers = allowedServers.filter(id => id !== itemId);
+          }
+        } else {
+          if (allowed) {
+            if (!allowedSoftware.includes(itemId)) allowedSoftware.push(itemId);
+            const app = softwareCache.find(a => a.id === itemId);
+            if (app && !app.enabled) {
+              await api(`/api/software/${encodeURIComponent(itemId)}/toggle`, {
+                method: 'POST',
+                body: JSON.stringify({ enabled: true }),
+              });
+            }
+          } else {
+            allowedSoftware = allowedSoftware.filter(id => id !== itemId);
+          }
+        }
+
+        await api(`/api/ai-tools/${encodeURIComponent(tool.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            access_mode: 'selected',
+            allowed_servers: allowedServers,
+            allowed_software: allowedSoftware,
+          }),
+        });
+        await loadAll();
+      } catch (err) {
+        showToast(err.message);
+        await loadAll();
+      }
+    }
+
+    async function syncToolConfig(toolId, mode) {
+      try {
+        const res = await api(`/api/ai-tools/${encodeURIComponent(toolId)}/sync`, {
+          method: 'POST',
+          body: JSON.stringify({ mode }),
+        });
+        showToast(`Synced ${mode} MCP config to ${res.config_path}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function viewToolSnippet(toolId) {
+      try {
+        const res = await api(`/api/ai-tools/${encodeURIComponent(toolId)}/snippet?mode=unified`);
+        document.getElementById('snippetTitle').textContent = `MCP Config for ${toolId}`;
+        document.getElementById('snippetPath').textContent = res.config_path ? `Target file: ${res.config_path}` : 'Copy into your AI tool MCP configuration:';
+        document.getElementById('snippetPre').textContent = JSON.stringify(res.snippet, null, 2);
+        document.getElementById('snippetBackdrop').classList.add('open');
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function closeSnippetModal() {
+      document.getElementById('snippetBackdrop').classList.remove('open');
+    }
+
+    function copySnippet() {
+      copyText(document.getElementById('snippetPre').textContent);
+    }
+
+    async function autoRegisterAITools() {
+      try {
+        const res = await api('/api/ai-tools/auto-register', { method: 'POST' });
+        await loadAll();
+        if (res.added && res.added.length > 0) {
+          showToast(`Added ${res.added.length} detected AI coding tool(s)`);
+        } else {
+          showToast('All detected AI coding tools are already listed');
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function deleteAITool(toolId) {
+      if (!confirm(`Remove AI tool '${toolId}' from UnifiedMCP?`)) return;
+      try {
+        await api(`/api/ai-tools/${encodeURIComponent(toolId)}`, { method: 'DELETE' });
+        if (selectedToolId === toolId) selectedToolId = null;
+        await loadAll();
+        showToast('AI tool removed');
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    // AI Tool Add/Edit Modal
+    function openAddAIToolModal() {
+      editingAIToolId = null;
+      document.getElementById('aiToolModalTitle').textContent = 'Add AI Coding Tool';
+      document.getElementById('aiToolForm').reset();
+      document.getElementById('aiId').disabled = false;
+      document.getElementById('aiFormError').style.display = 'none';
+      document.getElementById('aiToolBackdrop').classList.add('open');
+    }
+
+    function openEditAIToolModal(toolId) {
+      const tool = aiToolsCache.find(t => t.id === toolId);
+      if (!tool) return;
+      editingAIToolId = toolId;
+      document.getElementById('aiToolModalTitle').textContent = `Edit ${tool.name}`;
+      document.getElementById('aiName').value = tool.name;
+      document.getElementById('aiId').value = tool.id;
+      document.getElementById('aiId').disabled = true;
+      document.getElementById('aiKind').value = tool.kind;
+      document.getElementById('aiConfigFormat').value = tool.config_format;
+      document.getElementById('aiExecutable').value = tool.executable || '';
+      document.getElementById('aiConfigPath').value = tool.config_path || '';
+      document.getElementById('aiDescription').value = tool.description || '';
+      document.getElementById('aiFormError').style.display = 'none';
+      document.getElementById('aiToolBackdrop').classList.add('open');
+    }
+
+    function closeAIToolModal() {
+      document.getElementById('aiToolBackdrop').classList.remove('open');
+    }
+
+    function autoAISlug() {
+      if (editingAIToolId) return;
+      const name = document.getElementById('aiName').value;
+      const slug = name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+      document.getElementById('aiId').value = slug;
+    }
+
+    async function handleAIToolSubmit(e) {
+      e.preventDefault();
+      const errEl = document.getElementById('aiFormError');
+      errEl.style.display = 'none';
+      const payload = {
+        name: document.getElementById('aiName').value.trim(),
+        kind: document.getElementById('aiKind').value,
+        config_format: document.getElementById('aiConfigFormat').value,
+        executable: document.getElementById('aiExecutable').value.trim() || null,
+        config_path: document.getElementById('aiConfigPath').value.trim() || null,
+        description: document.getElementById('aiDescription').value.trim(),
+      };
+      try {
+        if (editingAIToolId) {
+          await api(`/api/ai-tools/${encodeURIComponent(editingAIToolId)}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          });
+        } else {
+          payload.id = document.getElementById('aiId').value.trim();
+          const created = await api('/api/ai-tools', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          selectedToolId = created.id;
+        }
+        closeAIToolModal();
+        await loadAll();
+        showToast('AI tool saved');
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = 'block';
+      }
+    }
+
+    // AI Tool Auto-Detect Modal
+    function openAIToolDetectModal() {
+      document.getElementById('aiDetectBackdrop').classList.add('open');
+      runAIToolDetect();
+    }
+
+    function closeAIToolDetectModal() {
+      document.getElementById('aiDetectBackdrop').classList.remove('open');
+    }
+
+    async function runAIToolDetect() {
+      const content = document.getElementById('aiDetectContent');
+      content.innerHTML = 'Scanning your machine for AI coding tools…';
+      try {
+        detectedAITools = await api('/api/ai-tools/detect');
+        renderAIToolDetectList();
+      } catch (err) {
+        content.innerHTML = `<div class="error-box">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function renderAIToolDetectList() {
+      const content = document.getElementById('aiDetectContent');
+      if (!detectedAITools.length) {
+        content.innerHTML = '<div style="color:var(--muted);">No known AI coding tools were detected. You can add one manually with "+ Add".</div>';
+        updateAISelectCount();
+        return;
+      }
+      content.innerHTML = `<div class="detect-list">${detectedAITools.map((t, idx) => `
+        <div class="detect-item">
+          <div class="detect-item-left">
+            <input type="checkbox" class="ai-detect-cb" data-idx="${idx}" ${t.already_added ? 'disabled' : 'checked'} onchange="updateAISelectCount()" />
+            <div class="detect-item-body">
+              <div class="detect-item-header">
+                <span class="detect-item-name">${escapeHtml(t.name)}</span>
+                <span class="kind-pill">${escapeHtml(t.kind)}</span>
+                <span class="detect-source">${escapeHtml(t.detection_source || 'Detected')}</span>
+                ${t.already_added ? '<span class="detect-warn">Already Added</span>' : ''}
+              </div>
+              <div class="detect-desc">${escapeHtml(t.description)}</div>
+              ${t.executable ? `<div class="detect-cmd">Exe: ${escapeHtml(t.executable)}</div>` : ''}
+              ${t.config_path ? `<div class="detect-cmd">Config: ${escapeHtml(t.config_path)}</div>` : ''}
+            </div>
+          </div>
+        </div>
+      `).join('')}</div>`;
+      updateAISelectCount();
+    }
+
+    function updateAISelectCount() {
+      const count = document.querySelectorAll('.ai-detect-cb:checked:not(:disabled)').length;
+      const btn = document.getElementById('importAIToolsBtn');
+      btn.disabled = count === 0;
+      btn.textContent = `Add Selected (${count})`;
+    }
+
+    async function importSelectedAITools() {
+      const toAdd = [];
+      document.querySelectorAll('.ai-detect-cb:checked:not(:disabled)').forEach(cb => {
+        const t = detectedAITools[Number(cb.dataset.idx)];
+        if (t) {
+          toAdd.push({
+            id: t.id,
+            name: t.name,
+            kind: t.kind,
+            executable: t.executable,
+            config_path: t.config_path,
+            config_format: t.config_format,
+            installed: true,
+            description: t.description,
+            enabled: true,
+            access_mode: 'all',
+          });
+        }
+      });
+      if (!toAdd.length) return;
+      try {
+        const res = await api('/api/ai-tools/import', {
+          method: 'POST',
+          body: JSON.stringify({ ai_tools: toAdd }),
+        });
+        closeAIToolDetectModal();
+        await loadAll();
+        showToast(`Added ${res.added.length} AI tool(s)`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    // Existing Server & Software Actions
+    function toggleCapabilities(id) {
+      document.getElementById(`drawer-${id}`)?.classList.toggle('open');
+    }
+
+    async function reconnectServer(id) {
+      try {
+        await api(`/api/servers/${encodeURIComponent(id)}/reconnect`, { method: 'POST' });
+        await loadAll();
+        showToast(`Reconnected ${id}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function deleteServer(id) {
+      if (!confirm(`Delete MCP server '${id}'?`)) return;
+      try {
+        await api(`/api/servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await loadAll();
+        showToast(`Deleted ${id}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function launchSoftware(id) {
+      try {
+        const res = await api(`/api/software/${encodeURIComponent(id)}/launch`, { method: 'POST' });
+        showToast(`Launched ${res.name} (PID ${res.pid})`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function deleteSoftware(id) {
+      if (!confirm(`Remove local software '${id}'?`)) return;
+      try {
+        await api(`/api/software/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await loadAll();
+        showToast(`Removed ${id}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    // Add / Edit MCP Server Modal
+    function openAddModal() {
+      editingId = null;
+      document.getElementById('modalTitle').textContent = 'Add MCP Server';
+      document.getElementById('serverForm').reset();
+      document.getElementById('fieldId').disabled = false;
+      document.getElementById('fieldEnabled').checked = true;
+      toggleTransportFields();
+      document.getElementById('formError').style.display = 'none';
+      document.getElementById('modalBackdrop').classList.add('open');
+    }
+
+    function openEditModal(id) {
+      const srv = serversCache.find(s => s.config.id === id);
+      if (!srv) return;
+      const c = srv.config;
+      editingId = id;
+      document.getElementById('modalTitle').textContent = `Edit ${c.name}`;
+      document.getElementById('fieldName').value = c.name;
+      document.getElementById('fieldId').value = c.id;
+      document.getElementById('fieldId').disabled = true;
+      document.getElementById('fieldTransport').value = c.transport;
+      document.getElementById('fieldDescription').value = c.description || '';
+      document.getElementById('fieldCommand').value = c.command || '';
+      document.getElementById('fieldArgs').value = (c.args || []).join('\n');
+      document.getElementById('fieldCwd').value = c.cwd || '';
+      document.getElementById('fieldEnv').value = Object.entries(c.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+      document.getElementById('fieldUrl').value = c.url || '';
+      document.getElementById('fieldHeaders').value = Object.entries(c.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+      document.getElementById('fieldEnabled').checked = c.enabled;
+      toggleTransportFields();
+      document.getElementById('formError').style.display = 'none';
+      document.getElementById('modalBackdrop').classList.add('open');
+    }
+
+    function closeModal() {
+      document.getElementById('modalBackdrop').classList.remove('open');
+    }
+
     function autoSlug() {
       if (editingId) return;
       const name = document.getElementById('fieldName').value;
-      const slug = name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '');
-      document.getElementById('fieldId').value = slug;
+      document.getElementById('fieldId').value = name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
     }
 
     function toggleTransportFields() {
@@ -805,156 +1811,208 @@
       document.getElementById('httpFields').style.display = t === 'stdio' ? 'none' : 'grid';
     }
 
-    function openAddModal() {
-      editingId = null;
-      document.getElementById('modalTitle').textContent = 'Add MCP Server';
-      document.getElementById('serverForm').reset();
-      document.getElementById('fieldId').disabled = false;
-      document.getElementById('fieldEnabled').checked = true;
-      document.getElementById('formError').style.display = 'none';
-      toggleTransportFields();
-      document.getElementById('modalBackdrop').classList.add('open');
-    }
-
-    function openEditModal(serverId) {
-      const item = serversCache.find(s => s.config.id === serverId);
-      if (!item) return;
-      const cfg = item.config;
-      editingId = serverId;
-
-      document.getElementById('modalTitle').textContent = `Edit MCP Server (${serverId})`;
-      document.getElementById('fieldName').value = cfg.name;
-      document.getElementById('fieldId').value = cfg.id;
-      document.getElementById('fieldId').disabled = true;
-      document.getElementById('fieldTransport').value = cfg.transport;
-      document.getElementById('fieldDescription').value = cfg.description || '';
-      document.getElementById('fieldCommand').value = cfg.command || '';
-      document.getElementById('fieldArgs').value = (cfg.args || []).join('\n');
-      document.getElementById('fieldCwd').value = cfg.cwd || '';
-      document.getElementById('fieldEnv').value = Object.entries(cfg.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
-      document.getElementById('fieldUrl').value = cfg.url || '';
-      document.getElementById('fieldHeaders').value = Object.entries(cfg.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
-      document.getElementById('fieldEnabled').checked = cfg.enabled;
-      document.getElementById('formError').style.display = 'none';
-
-      toggleTransportFields();
-      document.getElementById('modalBackdrop').classList.add('open');
-    }
-
-    function closeModal() {
-      document.getElementById('modalBackdrop').classList.remove('open');
-    }
-
-    function parseKeyValueLines(text, sep) {
-      const obj = {};
-      for (const raw of text.split(/\r?\n/)) {
-        const line = raw.trim();
-        if (!line) continue;
-        const idx = line.indexOf(sep);
-        if (idx <= 0) continue;
-        const key = line.slice(0, idx).trim();
-        const val = line.slice(idx + sep.length).trim();
-        if (key) obj[key] = val;
+    function parseKeyValLines(raw, sep) {
+      const out = {};
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.includes(sep)) continue;
+        const idx = trimmed.indexOf(sep);
+        out[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + sep.length).trim();
       }
-      return obj;
+      return out;
     }
 
     async function handleFormSubmit(e) {
       e.preventDefault();
       const errEl = document.getElementById('formError');
-      const btn = document.getElementById('submitBtn');
       errEl.style.display = 'none';
-
       const transport = document.getElementById('fieldTransport').value;
       const payload = {
         name: document.getElementById('fieldName').value.trim(),
         transport,
         description: document.getElementById('fieldDescription').value.trim(),
         enabled: document.getElementById('fieldEnabled').checked,
+        command: transport === 'stdio' ? (document.getElementById('fieldCommand').value.trim() || null) : null,
+        args: transport === 'stdio' ? document.getElementById('fieldArgs').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [],
+        cwd: transport === 'stdio' ? (document.getElementById('fieldCwd').value.trim() || null) : null,
+        env: transport === 'stdio' ? parseKeyValLines(document.getElementById('fieldEnv').value, '=') : {},
+        url: transport !== 'stdio' ? (document.getElementById('fieldUrl').value.trim() || null) : null,
+        headers: transport !== 'stdio' ? parseKeyValLines(document.getElementById('fieldHeaders').value, ':') : {},
       };
-
-      if (!editingId) {
-        payload.id = document.getElementById('fieldId').value.trim();
-      }
-
-      if (transport === 'stdio') {
-        payload.command = document.getElementById('fieldCommand').value.trim();
-        payload.args = document.getElementById('fieldArgs').value
-          .split(/\r?\n/)
-          .map(s => s.trim())
-          .filter(Boolean);
-        payload.cwd = document.getElementById('fieldCwd').value.trim() || null;
-        payload.env = parseKeyValueLines(document.getElementById('fieldEnv').value, '=');
-        payload.url = null;
-        payload.headers = {};
-      } else {
-        payload.url = document.getElementById('fieldUrl').value.trim();
-        payload.headers = parseKeyValueLines(document.getElementById('fieldHeaders').value, ':');
-        payload.command = null;
-        payload.args = [];
-        payload.cwd = null;
-        payload.env = {};
-      }
-
-      btn.disabled = true;
-      btn.textContent = 'Saving…';
       try {
         if (editingId) {
           await api(`/api/servers/${encodeURIComponent(editingId)}`, {
             method: 'PUT',
             body: JSON.stringify(payload),
           });
-          showToast(`Updated '${editingId}'`);
         } else {
+          payload.id = document.getElementById('fieldId').value.trim();
           await api('/api/servers', {
             method: 'POST',
             body: JSON.stringify(payload),
           });
-          showToast(`Added '${payload.id}'`);
         }
         closeModal();
         await loadAll();
+        showToast('MCP server saved');
       } catch (err) {
         errEl.textContent = err.message;
         errEl.style.display = 'block';
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Save Server';
       }
     }
 
-    async function toggleServer(id, enabled) {
+    // Auto-Detect Software & MCP Configs Modal
+    function openDetectModal(tab = 'computer') {
+      activeDetectTab = tab;
+      document.getElementById('detectBackdrop').classList.add('open');
+      runDetect();
+    }
+
+    function closeDetectModal() {
+      document.getElementById('detectBackdrop').classList.remove('open');
+    }
+
+    async function runDetect() {
+      const content = document.getElementById('detectContent');
+      content.innerHTML = 'Scanning your system…';
       try {
-        await api(`/api/servers/${encodeURIComponent(id)}/toggle`, {
-          method: 'POST',
-          body: JSON.stringify({ enabled }),
+        detectData = await api('/api/detect');
+        renderDetectResults();
+      } catch (err) {
+        content.innerHTML = `<div class="error-box">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function renderDetectResults() {
+      if (!detectData) return;
+      const content = document.getElementById('detectContent');
+      const runtimesHtml = (detectData.runtimes || []).map(r => `
+        <span class="runtime-pill ${r.available ? 'ok' : ''}">${r.available ? '✓' : '✕'} ${escapeHtml(r.name)}</span>
+      `).join('');
+
+      const q = detectSearch.trim().toLowerCase();
+      let list = [];
+      if (activeDetectTab === 'computer') {
+        list = (detectData.computer_apps || []).filter(a => {
+          if (!showSystemUtilities && a.is_system_utility) return false;
+          if (q && !`${a.name} ${a.executable}`.toLowerCase().includes(q)) return false;
+          return true;
         });
-        showToast(`${enabled ? 'Enabled' : 'Disabled'} '${id}'`);
-        await loadAll();
-      } catch (err) {
-        showToast(err.message);
-        await loadAll();
+      } else if (activeDetectTab === 'configs') {
+        list = (detectData.existing_configs || []).filter(s => !q || `${s.name} ${s.source}`.toLowerCase().includes(q));
+      } else {
+        list = (detectData.software_suggestions || []).filter(s => !q || `${s.name} ${s.source}`.toLowerCase().includes(q));
       }
+
+      detectedItems = list;
+      content.innerHTML = `
+        <div class="runtime-bar">${runtimesHtml}</div>
+        <div class="tabs">
+          <button class="tab-btn ${activeDetectTab === 'computer' ? 'active' : ''}" onclick="activeDetectTab='computer';renderDetectResults()">Installed Computer Apps (${(detectData.computer_apps || []).length})</button>
+          <button class="tab-btn ${activeDetectTab === 'configs' ? 'active' : ''}" onclick="activeDetectTab='configs';renderDetectResults()">Existing MCP Configs (${(detectData.existing_configs || []).length})</button>
+          <button class="tab-btn ${activeDetectTab === 'suggestions' ? 'active' : ''}" onclick="activeDetectTab='suggestions';renderDetectResults()">MCP Templates (${(detectData.software_suggestions || []).length})</button>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;">
+          <input type="text" placeholder="Search detected items…" value="${escapeHtml(detectSearch)}" oninput="detectSearch=this.value;renderDetectResults()" />
+          ${activeDetectTab === 'computer' ? `
+            <label class="checkbox-row" style="white-space:nowrap;font-size:12px;">
+              <input type="checkbox" ${showSystemUtilities ? 'checked' : ''} onchange="showSystemUtilities=this.checked;renderDetectResults()" />
+              Show system utilities
+            </label>
+          ` : ''}
+        </div>
+        <div class="detect-scroll">
+          <div class="detect-list">
+            ${list.length ? list.map((item, idx) => `
+              <div class="detect-item">
+                <div class="detect-item-left">
+                  <input type="checkbox" class="detect-cb" data-idx="${idx}" ${item.already_added ? 'disabled' : ''} onchange="updateDetectSelectedCount()" />
+                  <div class="detect-item-body">
+                    <div class="detect-item-header">
+                      <span class="detect-item-name">${escapeHtml(item.name)}</span>
+                      <span class="detect-source">${escapeHtml(item.source || 'Detected')}</span>
+                      ${item.already_added ? '<span class="detect-warn">Already Added</span>' : ''}
+                    </div>
+                    ${item.description ? `<div class="detect-desc">${escapeHtml(item.description)}</div>` : ''}
+                    <div class="detect-cmd">${escapeHtml(item.executable || item.command || item.url || '')}</div>
+                  </div>
+                </div>
+              </div>
+            `).join('') : '<div style="color:var(--muted);padding:12px;">No matching items found.</div>'}
+          </div>
+        </div>
+      `;
+      updateDetectSelectedCount();
     }
 
-    async function reconnectServer(id) {
-      showToast(`Reconnecting '${id}'…`);
-      try {
-        await api(`/api/servers/${encodeURIComponent(id)}/reconnect`, { method: 'POST' });
-        showToast(`Reconnected '${id}'`);
-        await loadAll();
-      } catch (err) {
-        showToast(err.message);
-        await loadAll();
-      }
+    function updateDetectSelectedCount() {
+      const count = document.querySelectorAll('.detect-cb:checked:not(:disabled)').length;
+      const btn = document.getElementById('importSelectedBtn');
+      btn.disabled = count === 0;
+      btn.textContent = `Add Selected (${count})`;
     }
 
-    async function deleteServer(id) {
-      if (!confirm(`Delete downstream MCP server '${id}'?`)) return;
+    async function importSelectedDetected() {
+      const cbs = [...document.querySelectorAll('.detect-cb:checked:not(:disabled)')];
+      if (!cbs.length) return;
       try {
-        await api(`/api/servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        showToast(`Deleted '${id}'`);
+        if (activeDetectTab === 'computer') {
+          const software = [];
+          const nativeServers = [];
+          for (const cb of cbs) {
+            const item = detectedItems[Number(cb.dataset.idx)];
+            if (!item) continue;
+            if (item.has_native_mcp && item.mcp_command) {
+              nativeServers.push({
+                id: item.id,
+                name: item.name,
+                transport: 'stdio',
+                command: item.mcp_command,
+                args: item.mcp_args || [],
+                description: `Native MCP server for ${item.name}`,
+                enabled: true,
+              });
+            } else {
+              software.push({
+                id: item.id,
+                name: item.name,
+                executable: item.executable,
+                cli_executable: item.cli_executable || null,
+                publisher: item.publisher || '',
+                version: item.version || '',
+                description: item.name,
+                enabled: true,
+              });
+            }
+          }
+          if (software.length) {
+            await api('/api/detect/import-software', { method: 'POST', body: JSON.stringify({ software }) });
+          }
+          if (nativeServers.length) {
+            await api('/api/detect/import', { method: 'POST', body: JSON.stringify({ servers: nativeServers }) });
+          }
+        } else {
+          const servers = cbs.map(cb => {
+            const item = detectedItems[Number(cb.dataset.idx)];
+            return {
+              id: item.id,
+              name: item.name,
+              transport: item.transport,
+              description: item.description || '',
+              command: item.command,
+              args: item.args || [],
+              env: item.env || {},
+              cwd: item.cwd,
+              url: item.url,
+              headers: item.headers || {},
+              enabled: true,
+            };
+          });
+          await api('/api/detect/import', { method: 'POST', body: JSON.stringify({ servers }) });
+        }
+        closeDetectModal();
         await loadAll();
+        showToast(`Added ${cbs.length} item(s)`);
       } catch (err) {
         showToast(err.message);
       }
