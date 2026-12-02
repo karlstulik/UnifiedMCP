@@ -45,3 +45,22 @@ def test_cli_and_desktop_version_flags(capsys: pytest.CaptureFixture[str]) -> No
         desktop_parse_args(["--version"])
     assert desktop_exc.value.code == 0
     assert __version__ in capsys.readouterr().out
+
+
+def test_build_main_bumps_patch_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(build_mod, "read_version", lambda: "0.1.0")
+
+    assert build_mod.main(["--dry-run"]) == 0
+    assert "0.1.1 (was 0.1.0)" in capsys.readouterr().out
+
+    assert build_mod.main(["--no-bump", "--dry-run"]) == 0
+    assert "0.1.0 (was 0.1.0)" in capsys.readouterr().out
+
+    assert build_mod.main(["--bump", "minor", "--dry-run"]) == 0
+    assert "0.2.0 (was 0.1.0)" in capsys.readouterr().out
+
+    assert build_mod.main(["--version", "2.0.0", "--dry-run"]) == 0
+    assert "2.0.0 (was 0.1.0)" in capsys.readouterr().out

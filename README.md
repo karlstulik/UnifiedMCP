@@ -73,4 +73,4 @@ Build the Windows `.exe` (`dist\UnifiedMCP\UnifiedMCP.exe`) and installer (`dist
 .\.venv\Scripts\python.exe scripts/build.py
 ```
 
-Pass `--bump patch|minor|major` or `--version X.Y.Z` to update the version, or `--skip-installer` to build only the portable bundle.
+Each build automatically bumps the patch version in `src/unified_mcp/__init__.py` beforehand. Pass `--bump minor|major` or `--version X.Y.Z` to set a different version, `--no-bump` to keep the current version, or `--skip-installer` to build only the portable bundle.

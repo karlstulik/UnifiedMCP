@@ -144,7 +144,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     group.add_argument(
         "--bump",
         choices=["major", "minor", "patch"],
-        help="Bump semantic version before building.",
+        help="Bump semantic version before building (default: patch).",
+    )
+    group.add_argument(
+        "--no-bump",
+        action="store_true",
+        help="Keep the current version without bumping before building.",
     )
     parser.add_argument(
         "--no-clean",
@@ -171,11 +176,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.version:
         parse_semver(args.version)
         target_version = args.version.strip()
-    elif args.bump:
-        target_version = bump_semver(current_version, args.bump)
-    else:
+    elif args.no_bump:
         parse_semver(current_version)
         target_version = current_version
+    else:
+        target_version = bump_semver(current_version, args.bump or "patch")
 
     print(f"Unified MCP Server build version: {target_version} (was {current_version})")
     if args.dry_run:
