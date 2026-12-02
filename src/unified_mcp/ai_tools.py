@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import shutil
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
@@ -16,7 +17,6 @@ from unified_mcp.models import (
     AIToolKind,
     LocalSoftwareConfig,
     ServerConfig,
-    TransportType,
 )
 
 
@@ -486,9 +486,13 @@ def _ai_tool_specs() -> list[dict[str, Any]]:
 
 def detect_installed_ai_tools(
     existing_tool_ids: set[str] | None = None,
+    *,
+    include_uninstalled: bool = False,
+    query: str = "",
 ) -> list[DetectedAITool]:
     """Detect installed AI-powered coding tools on the user's machine."""
     existing = existing_tool_ids or set()
+    q = query.strip().lower()
     detected: list[DetectedAITool] = []
 
     for spec in _ai_tool_specs():
@@ -500,8 +504,13 @@ def detect_installed_ai_tools(
 
         executable = bin_path or (str(exe_path) if exe_path else None)
         installed = bool(executable or config_exists or marker_dir)
-        if not installed:
+        if not installed and not include_uninstalled:
             continue
+
+        if q:
+            haystack = f"{spec['id']} {spec['name']} {spec['kind']} {spec['description']}".lower()
+            if q not in haystack:
+                continue
 
         reasons: list[str] = []
         if executable:
@@ -519,13 +528,16 @@ def detect_installed_ai_tools(
                 executable=executable,
                 config_path=str(config_path),
                 config_format=spec["config_format"],
-                installed=True,
+                installed=installed,
                 config_exists=config_exists,
                 description=spec["description"],
-                detection_source=", ".join(reasons),
+                detection_source=", ".join(reasons) if reasons else "Available",
                 already_added=spec["id"] in existing,
             )
         )
+
+    if include_uninstalled:
+        detected.sort(key=lambda item: (not item.installed, item.name.lower()))
 
     return detected
 
@@ -538,81 +550,46 @@ def _config_root_key(config_format: AIToolConfigFormat) -> str:
     return "mcpServers"
 
 
-def _server_to_client_entry(server: ServerConfig) -> dict[str, Any]:
-    if server.transport == TransportType.STDIO:
-        entry: dict[str, Any] = {
-            "command": server.command,
-            "args": list(server.args),
-        }
-        if server.env:
-            entry["env"] = dict(server.env)
-        if server.cwd:
-            entry["cwd"] = server.cwd
-        return entry
-
-    entry = {"url": server.url}
-    if server.transport == TransportType.SSE:
-        entry["type"] = "sse"
-    else:
-        entry["type"] = "http"
-    if server.headers:
-        entry["headers"] = dict(server.headers)
-    return entry
+def _unified_stdio_entry(tool: AIToolConfig) -> dict[str, Any]:
+    """Build a stdio MCP entry that launches UnifiedMCP scoped to ``tool.id``."""
+    exe = shutil.which("unified-mcp")
+    base_args = ["--transport", "stdio", "--no-ui", "--client-id", tool.id]
+    if exe:
+        return {"command": exe, "args": base_args}
+    return {"command": sys.executable, "args": ["-m", "unified_mcp", *base_args]}
 
 
 def build_ai_tool_mcp_entries(
     tool: AIToolConfig,
-    servers: list[ServerConfig],
-    software: list[LocalSoftwareConfig],
+    servers: list[ServerConfig] | None = None,
+    software: list[LocalSoftwareConfig] | None = None,
     *,
     base_url: str,
-    mode: Literal["unified", "direct"] = "unified",
+    transport: Literal["http", "stdio"] = "http",
 ) -> dict[str, dict[str, Any]]:
-    """Build the MCP server entries dictionary for an AI coding tool."""
+    """Build the UnifiedMCP server entry dictionary for an AI coding tool."""
+    if transport == "stdio":
+        return {"unified-mcp": _unified_stdio_entry(tool)}
+
     clean_base = base_url.rstrip("/")
     per_tool_url = f"{clean_base}/clients/{tool.id}/mcp"
-
-    if mode == "unified":
-        entry_val: dict[str, Any] = {"url": per_tool_url}
-        if tool.id != "antigravity":
-            entry_val["type"] = "http"
-        return {"unified-mcp": entry_val}
-
-    # Direct mode: include each allowed & enabled downstream MCP server directly
-    allowed_srv_ids = set(tool.allowed_servers)
-    entries: dict[str, dict[str, Any]] = {}
-    for srv in servers:
-        if not srv.enabled:
-            continue
-        if tool.access_mode == "selected" and srv.id not in allowed_srv_ids:
-            continue
-        entries[srv.id] = _server_to_client_entry(srv)
-
-    # If any local computer software is allowed for this tool, expose via UnifiedMCP endpoint
-    allowed_sw_ids = set(tool.allowed_software)
-    has_allowed_sw = any(
-        sw.enabled and (tool.access_mode == "all" or sw.id in allowed_sw_ids)
-        for sw in software
-    )
-    if has_allowed_sw:
-        entries["unified-software"] = {
-            "url": per_tool_url,
-            "type": "http",
-        }
-    return entries
+    entry_val: dict[str, Any] = {"url": per_tool_url}
+    if tool.id != "antigravity":
+        entry_val["type"] = "http"
+    return {"unified-mcp": entry_val}
 
 
 def build_ai_tool_config_snippet(
     tool: AIToolConfig,
-    servers: list[ServerConfig],
-    software: list[LocalSoftwareConfig],
+    servers: list[ServerConfig] | None = None,
+    software: list[LocalSoftwareConfig] | None = None,
     *,
     base_url: str,
-    mode: Literal["unified", "direct"] = "unified",
+    transport: Literal["http", "stdio"] = "http",
 ) -> dict[str, Any]:
     root_key = _config_root_key(tool.config_format)
     entries = build_ai_tool_mcp_entries(
-        tool, servers, software, base_url=base_url, mode=mode
+        tool, servers, software, base_url=base_url, transport=transport
     )
     return {root_key: entries}
 
@@ -620,20 +597,17 @@ def build_ai_tool_config_snippet(
 def sync_ai_tool_config(
     tool: AIToolConfig,
     servers: list[ServerConfig],
-    software: list[LocalSoftwareConfig],
+    software: list[LocalSoftwareConfig] | None = None,
     *,
     base_url: str,
-    mode: Literal["unified", "direct"] = "unified",
+    transport: Literal["http", "stdio", "auto"] = "http",
 ) -> dict[str, Any]:
-    """Write or update the AI coding tool's native MCP config file."""
+    """Write or update the AI coding tool's native MCP config file with UnifiedMCP."""
     if not tool.config_path:
         raise ValueError(f"AI tool '{tool.name}' does not have a config_path configured.")
 
     target_path = Path(tool.config_path).expanduser()
     root_key = _config_root_key(tool.config_format)
-    new_entries = build_ai_tool_mcp_entries(
-        tool, servers, software, base_url=base_url, mode=mode
-    )
 
     existing_data: dict[str, Any] = {}
     if target_path.exists():
@@ -648,15 +622,26 @@ def sync_ai_tool_config(
     if not isinstance(existing_section, dict):
         existing_section = {}
 
-    if mode == "unified":
-        existing_section["unified-mcp"] = new_entries["unified-mcp"]
+    effective_transport: Literal["http", "stdio"]
+    if transport == "auto":
+        prev_entry = existing_section.get("unified-mcp")
+        effective_transport = (
+            "stdio" if isinstance(prev_entry, dict) and "command" in prev_entry else "http"
+        )
     else:
-        # Remove previously synced unified-software if no longer needed, and update selected servers
-        known_server_ids = {s.id for s in servers} | {"unified-software"}
-        for k in list(existing_section.keys()):
-            if k in known_server_ids and k not in new_entries:
-                existing_section.pop(k, None)
-        existing_section.update(new_entries)
+        effective_transport = transport
+
+    new_entries = build_ai_tool_mcp_entries(
+        tool, servers, software, base_url=base_url, transport=effective_transport
+    )
+
+    # Prune any previously direct-synced server entries or legacy unified-software entry
+    known_server_ids = {s.id for s in servers} | {"unified-software"}
+    for k in list(existing_section.keys()):
+        if k in known_server_ids:
+            existing_section.pop(k, None)
+
+    existing_section["unified-mcp"] = new_entries["unified-mcp"]
 
     existing_data[root_key] = existing_section
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -667,7 +652,7 @@ def sync_ai_tool_config(
     return {
         "tool_id": tool.id,
         "config_path": str(target_path),
-        "mode": mode,
+        "transport": effective_transport,
         "written": True,
         "entries_count": len(new_entries),
         "snippet": {root_key: new_entries},

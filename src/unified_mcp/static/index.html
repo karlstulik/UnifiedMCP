@@ -120,6 +120,30 @@
 
     .btn-sm { padding: 5px 10px; font-size: 12px; }
 
+    .btn-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border-radius: 8px;
+      color: var(--muted);
+    }
+    .btn-icon:hover { color: var(--text); }
+
+    .modal-actions-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
     /* Master-Detail Workspace Layout */
     .workspace {
       display: grid;
@@ -442,6 +466,45 @@
 
     .server-card:hover { border-color: #334366; }
     .server-card.dimmed { opacity: 0.62; }
+    .server-card.selected {
+      border-color: var(--primary);
+      background: rgba(79, 140, 255, 0.06);
+    }
+
+    .item-select-cb {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--primary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .bulk-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: rgba(79, 140, 255, 0.1);
+      border: 1px solid rgba(79, 140, 255, 0.35);
+      border-radius: 10px;
+      padding: 8px 14px;
+    }
+    .bulk-bar.visible { display: flex; }
+    .bulk-bar-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .bulk-bar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
 
     .server-top {
       display: flex;
@@ -574,14 +637,6 @@
     }
     input:checked + .slider { background: var(--success); }
     input:checked + .slider:before { transform: translateX(16px); }
-
-    .drawer {
-      margin-top: 12px;
-      padding-top: 12px;
-      border-top: 1px solid var(--border);
-      display: none;
-    }
-    .drawer.open { display: block; }
 
     .cap-grid {
       display: grid;
@@ -862,7 +917,7 @@
       </div>
       <div class="header-actions">
         <button id="refreshBtn" onclick="loadAll()">Refresh</button>
-        <button class="btn-primary" onclick="openAIToolDetectModal()">Auto-Detect AI Tools</button>
+        <button class="btn-primary" onclick="openAIToolDetectModal()">Search AI Agents</button>
       </div>
     </header>
 
@@ -870,14 +925,14 @@
       <!-- Left Sidebar: AI Coding Tools -->
       <aside class="sidebar">
         <div class="sidebar-header">
-          <h2>AI Coding Tools</h2>
+          <h2>AI Agents</h2>
           <div style="display:flex;gap:6px;">
-            <button class="btn-sm" onclick="autoRegisterAITools()" title="Scan & add installed AI coding tools">Scan</button>
+            <button class="btn-sm" onclick="openAIToolDetectModal()" title="Search and add AI agents">Search</button>
             <button class="btn-sm btn-primary" onclick="openAddAIToolModal()">+ Add</button>
           </div>
         </div>
         <div id="aiToolList" class="tool-list">
-          <div style="font-size:12px;color:var(--muted);padding:12px 0;">Detecting installed AI tools…</div>
+          <div style="font-size:12px;color:var(--muted);padding:12px 0;">Loading AI agents…</div>
         </div>
       </aside>
 
@@ -905,6 +960,17 @@
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex:1;max-width:320px;">
             <input type="text" id="connectionSearch" placeholder="Filter software or MCP servers…" oninput="renderConnections()" />
+          </div>
+        </div>
+
+        <div id="bulkActionsBar" class="bulk-bar">
+          <div class="bulk-bar-info">
+            <span id="bulkSelectedCount">0 selected</span>
+          </div>
+          <div class="bulk-bar-actions">
+            <button type="button" class="btn-sm" id="bulkSelectAllBtn" onclick="selectAllFilteredConnections()">Select All</button>
+            <button type="button" class="btn-sm" onclick="clearConnectionSelection()">Clear</button>
+            <button type="button" class="btn-sm btn-danger" id="bulkDeleteBtn" onclick="deleteSelectedConnections()">Delete Selected</button>
           </div>
         </div>
 
@@ -947,11 +1013,15 @@
         <div id="stdioFields" class="form-grid">
           <label class="field">
             Command *
-            <input type="text" id="fieldCommand" placeholder="e.g. npx, uvx, python" />
+            <input type="text" id="fieldCommand" placeholder="e.g. npx, uvx, python" oninput="updateFullCommandPreview()" />
           </label>
           <label class="field">
             Arguments (one per line)
-            <textarea id="fieldArgs" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\Users\me\docs"></textarea>
+            <textarea id="fieldArgs" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\Users\me\docs" oninput="updateFullCommandPreview()"></textarea>
+          </label>
+          <label class="field">
+            Full Command
+            <input type="text" id="fieldFullCommand" readonly placeholder="Command + arguments preview" style="font-family:monospace;font-size:12px;opacity:0.85;" />
           </label>
           <label class="field">
             Working Directory (optional)
@@ -981,9 +1051,60 @@
 
         <div id="formError" class="form-error"></div>
 
-        <div class="modal-footer">
+        <div class="modal-footer" style="flex-wrap:wrap;">
+          <div id="serverModalActions" style="display:none;gap:8px;margin-right:auto;">
+            <button type="button" id="modalReconnectBtn" onclick="if (editingId) reconnectServer(editingId)">Reconnect</button>
+            <button type="button" class="btn-danger" onclick="if (editingId) deleteServer(editingId, true)">Delete</button>
+          </div>
           <button type="button" onclick="closeModal()">Cancel</button>
           <button type="submit" id="submitBtn" class="btn-primary">Save Server</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Local Software Modal -->
+  <div id="softwareModalBackdrop" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="softwareModalTitle">Edit Local Software</h3>
+      <form id="softwareForm" class="form-grid" onsubmit="handleSoftwareFormSubmit(event)">
+        <div class="form-row-2">
+          <label class="field">
+            Display Name *
+            <input type="text" id="swName" required placeholder="e.g. Blender" />
+          </label>
+          <label class="field">
+            Software ID *
+            <input type="text" id="swId" disabled />
+          </label>
+        </div>
+        <label class="field">
+          Executable Path *
+          <input type="text" id="swExecutable" required placeholder="e.g. C:\Program Files\Blender\blender.exe" />
+        </label>
+        <label class="field">
+          CLI Executable (optional)
+          <input type="text" id="swCliExecutable" placeholder="Optional CLI executable path" />
+        </label>
+        <div class="form-row-2">
+          <label class="field">
+            Working Directory (optional)
+            <input type="text" id="swCwd" placeholder="Optional working directory" />
+          </label>
+          <label class="field">
+            Description
+            <input type="text" id="swDescription" placeholder="Optional description" />
+          </label>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="swEnabled" checked />
+          Enabled
+        </label>
+        <div id="swFormError" class="form-error"></div>
+        <div class="modal-footer" style="flex-wrap:wrap;">
+          <button type="button" class="btn-danger" style="margin-right:auto;" onclick="if (editingSoftwareId) deleteSoftware(editingSoftwareId, true)">Remove</button>
+          <button type="button" onclick="closeSoftwareModal()">Cancel</button>
+          <button type="submit" class="btn-primary">Save Software</button>
         </div>
       </form>
     </div>
@@ -1045,17 +1166,20 @@
     </div>
   </div>
 
-  <!-- Auto-Detect AI Tools Modal -->
+  <!-- Search & Add AI Agents Modal -->
   <div id="aiDetectBackdrop" class="modal-backdrop">
     <div class="modal modal-lg">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">
-        <h3 style="margin:0;">Auto-Detect Installed AI Coding Tools</h3>
+        <h3 style="margin:0;">Search &amp; Add AI Agents</h3>
         <button class="btn-sm" onclick="runAIToolDetect()">Rescan</button>
       </div>
-      <div style="font-size:13px;color:var(--muted);margin-bottom:14px;">
-        Detects installed AI-powered coding tools (Antigravity, Cursor, Grok Build, Claude Code, VS Code, Windsurf, Gemini CLI, Codex CLI, Zed, OpenCode, etc.).
+      <div style="font-size:13px;color:var(--muted);margin-bottom:12px;">
+        Search known or installed AI coding agents (Antigravity, Cursor, Grok Build, Claude Code, VS Code, Windsurf, Gemini CLI, Codex CLI, Zed, OpenCode, etc.) and add the ones you use.
       </div>
-      <div id="aiDetectContent" class="detect-scroll">Scanning your machine…</div>
+      <div style="margin-bottom:12px;">
+        <input type="text" id="aiDetectSearchInput" placeholder="Search AI agents by name or type…" oninput="aiDetectSearch=this.value;renderAIToolDetectList()" />
+      </div>
+      <div id="aiDetectContent" class="detect-scroll">Loading AI agents…</div>
       <div class="modal-footer">
         <button type="button" onclick="closeAIToolDetectModal()">Close</button>
         <button type="button" id="importAIToolsBtn" class="btn-primary" onclick="importSelectedAITools()" disabled>
@@ -1100,6 +1224,35 @@
     </div>
   </div>
 
+  <!-- Server Tools & Capabilities Modal -->
+  <div id="capabilitiesBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="capabilitiesTitle" onclick="if (event.target === this) closeCapabilitiesModal()">
+    <div class="modal modal-lg">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0;" id="capabilitiesTitle">Server Tools</h3>
+          <div id="capabilitiesSubtitle" style="font-size:12px;color:var(--muted);margin-top:4px;"></div>
+        </div>
+        <button type="button" class="btn-sm" onclick="closeCapabilitiesModal()" aria-label="Close">✕</button>
+      </div>
+      <div id="capabilitiesContent" style="max-height:62vh;overflow-y:auto;"></div>
+      <div class="modal-footer">
+        <button type="button" onclick="closeCapabilitiesModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirmation Dialog Modal -->
+  <div id="confirmBackdrop" class="modal-backdrop" style="z-index: 150;" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <div class="modal" style="max-width: 420px;">
+      <h3 id="confirmTitle" style="margin-bottom: 10px;">Confirm</h3>
+      <p id="confirmMessage" style="margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.5;"></p>
+      <div class="modal-footer">
+        <button type="button" id="confirmCancelBtn">Cancel</button>
+        <button type="button" id="confirmOkBtn" class="btn-danger">Delete</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -1109,14 +1262,18 @@
     let selectedToolId = null;
     let connectionFilter = 'allowed';
     let editingId = null;
+    let editingSoftwareId = null;
     let editingAIToolId = null;
+    let selectedConnections = new Set();
+    let lastFilteredConnectionKeys = [];
+    const EDIT_ICON_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>`;
     let detectData = null;
     let activeDetectTab = 'computer';
     let detectSearch = '';
     let showSystemUtilities = false;
     let detectedItems = [];
     let detectedAITools = [];
-    let didInitialAutoScan = false;
+    let aiDetectSearch = '';
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -1168,15 +1325,13 @@
         softwareCache = software;
         aiToolsCache = aiTools;
 
-        if (!didInitialAutoScan && aiToolsCache.length === 0) {
-          didInitialAutoScan = true;
-          const res = await api('/api/ai-tools/auto-register', { method: 'POST' });
-          if (res.added && res.added.length > 0) {
-            aiToolsCache = await api('/api/ai-tools');
-            showToast(`Auto-detected ${res.added.length} AI coding tool(s)`);
-          }
+        const validKeys = new Set([
+          ...serversCache.map(s => `server:${s.config.id}`),
+          ...softwareCache.map(a => `software:${a.id}`),
+        ]);
+        for (const key of Array.from(selectedConnections)) {
+          if (!validKeys.has(key)) selectedConnections.delete(key);
         }
-        didInitialAutoScan = true;
 
         if (!selectedToolId || !aiToolsCache.some(t => t.id === selectedToolId)) {
           selectedToolId = aiToolsCache.length > 0 ? aiToolsCache[0].id : null;
@@ -1236,8 +1391,8 @@
       if (!aiToolsCache.length) {
         container.innerHTML = `
           <div class="empty-state" style="padding:20px 12px;">
-            <div style="font-size:13px;margin-bottom:10px;">No AI coding tools added yet.</div>
-            <button class="btn-sm btn-primary" onclick="autoRegisterAITools()">Auto-Detect AI Tools</button>
+            <div style="font-size:13px;margin-bottom:10px;">No AI agents added yet.</div>
+            <button class="btn-sm btn-primary" onclick="openAIToolDetectModal()">Search &amp; Add AI Agents</button>
           </div>
         `;
         return;
@@ -1284,10 +1439,13 @@
         hero.innerHTML = `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
             <div>
-              <h2 style="margin:0 0 4px;font-size:18px;">Select or Auto-Detect an AI Coding Tool</h2>
-              <div style="font-size:13px;color:var(--muted);">Choose an AI-powered coding tool on the left to manage which software and MCP servers it can connect to.</div>
+              <h2 style="margin:0 0 4px;font-size:18px;">No AI Agent Selected</h2>
+              <div style="font-size:13px;color:var(--muted);">Search for an AI coding agent to add it, then manage which software and MCP servers it can connect to.</div>
             </div>
-            <button class="btn-primary" onclick="autoRegisterAITools()">Auto-Detect Installed AI Tools</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn-primary" onclick="openAIToolDetectModal()">Search AI Agents</button>
+              <button onclick="openAddAIToolModal()">+ Custom Agent</button>
+            </div>
           </div>
         `;
         return;
@@ -1335,10 +1493,13 @@
               <span class="detect-warn" title="This tool currently sees all enabled software">All-access mode</span>
               <button class="btn-sm" onclick="setToolAccessMode('selected')">Isolate per Agent</button>
             ` : ''}
+            <button class="btn-sm ${tool.tool_exposure === 'router' ? 'btn-primary' : ''}" onclick="toggleToolExposure('${escapeHtml(tool.id)}')" title="${tool.tool_exposure === 'router' ? 'Exposing 4 static meta-tools (unified__list_servers, unified__find_tools, unified__describe_tool, unified__call_tool) so client caches never go stale' : 'Exposing all downstream tools directly in tools/list'}">
+              ${tool.tool_exposure === 'router' ? 'Router Mode (4 meta-tools)' : 'Flat Mode (all tools)'}
+            </button>
             <button class="btn-sm" onclick="viewToolConfigFile('${escapeHtml(tool.id)}')" ${tool.config_path ? '' : 'disabled'} title="${tool.config_path ? `View ${escapeHtml(tool.config_path)}` : 'No config file path configured'}">View ${escapeHtml(configFilename || 'Config')}</button>
             <button class="btn-sm" onclick="viewToolSnippet('${escapeHtml(tool.id)}')">View JSON</button>
-            <button class="btn-sm btn-primary" onclick="syncToolConfig('${escapeHtml(tool.id)}', 'unified')">Sync UnifiedMCP</button>
-            <button class="btn-sm" onclick="syncToolConfig('${escapeHtml(tool.id)}', 'direct')" title="Write selected MCP servers directly to this tool's config file">Sync Direct</button>
+            <button class="btn-sm btn-primary" onclick="syncToolConfig('${escapeHtml(tool.id)}', 'http')">Sync UnifiedMCP</button>
+            <button class="btn-sm" onclick="syncToolConfig('${escapeHtml(tool.id)}', 'stdio')" title="Write an on-demand stdio UnifiedMCP entry scoped to this tool">Sync (stdio)</button>
           </div>
         </div>
       `;
@@ -1414,6 +1575,8 @@
         return true;
       });
 
+      lastFilteredConnectionKeys = filtered.map(item => `${item.kind}:${item.id}`);
+
       if (!filtered.length) {
         const emptyMsg = (connectionFilter === 'allowed' && tool)
           ? `No tools assigned to <strong>${escapeHtml(tool.name)}</strong> yet.<br/>Add software or MCP servers for this AI agent, or browse the library to attach existing ones.`
@@ -1426,6 +1589,7 @@
             ${connectionFilter === 'allowed' ? `<button class="btn-sm" onclick="setConnectionFilter('all')">Browse Library</button>` : ''}
           </div>
         `;
+        updateBulkActionsBar();
         return;
       }
 
@@ -1433,15 +1597,14 @@
         if (item.kind === 'server') {
           const s = item.data;
           const c = s.config;
-          const target = c.transport === 'stdio'
-            ? `${c.command} ${(c.args || []).join(' ')}`.trim()
-            : c.url;
           const isAllowed = tool ? (item.enabledGlobally && item.allowedForTool) : item.enabledGlobally;
+          const isSelected = selectedConnections.has(`server:${c.id}`);
 
           return `
-            <div class="server-card ${isAllowed ? '' : 'dimmed'}">
+            <div class="server-card ${isAllowed ? '' : 'dimmed'} ${isSelected ? 'selected' : ''}" data-key="server:${escapeHtml(c.id)}">
               <div class="server-top">
                 <div class="server-title-row">
+                  <input type="checkbox" class="item-select-cb" ${isSelected ? 'checked' : ''} onchange="toggleConnectionSelection('server', '${escapeHtml(c.id)}', this.checked)" title="Select ${escapeHtml(c.name)} for bulk delete" aria-label="Select ${escapeHtml(c.name)}" />
                   ${tool ? `
                     <label class="switch" title="Allow ${escapeHtml(tool.name)} to connect to ${escapeHtml(c.name)}">
                       <input type="checkbox" ${isAllowed ? 'checked' : ''} onchange="toggleToolAccess('server', '${escapeHtml(c.id)}', this.checked)" />
@@ -1461,61 +1624,33 @@
                   ` : ''}
                 </div>
                 <div class="server-actions">
-                  <button class="btn-sm" onclick="toggleCapabilities('${escapeHtml(c.id)}')">
+                  ${c.transport === 'stdio' && c.command ? `
+                    <button class="btn-sm btn-primary" onclick="launchServer('${escapeHtml(c.id)}')" title="Run / Open ${escapeHtml(c.name)}">Run / Open</button>
+                  ` : ''}
+                  <button class="btn-sm" onclick="openCapabilitiesModal('${escapeHtml(c.id)}')">
                     Tools (${s.tools.length})
                   </button>
-                  <button class="btn-sm" onclick="reconnectServer('${escapeHtml(c.id)}')" ${c.enabled ? '' : 'disabled'}>Reconnect</button>
-                  <button class="btn-sm" onclick="openEditModal('${escapeHtml(c.id)}')">Edit</button>
-                  <button class="btn-sm btn-danger" onclick="deleteServer('${escapeHtml(c.id)}')">Delete</button>
+                  <button class="btn-icon" onclick="openEditModal('${escapeHtml(c.id)}')" title="Edit &amp; manage ${escapeHtml(c.name)}" aria-label="Edit ${escapeHtml(c.name)}">${EDIT_ICON_SVG}</button>
                 </div>
               </div>
+              ${(c.description || !c.enabled) ? `
               <div class="server-meta">
-                <code>${escapeHtml(target)}</code>
                 ${c.description ? `<span>${escapeHtml(c.description)}</span>` : ''}
                 ${!c.enabled ? `<span style="color:#fcd34d;">Globally disabled</span>` : ''}
-              </div>
+              </div>` : ''}
               ${s.error ? `<div class="error-box">${escapeHtml(s.error)}</div>` : ''}
-              <div class="drawer" id="drawer-${escapeHtml(c.id)}">
-                <div class="cap-grid">
-                  <div class="cap-box">
-                    <h4>Tools (${s.tools.length})</h4>
-                    ${s.tools.length ? s.tools.map(t => `
-                      <div class="cap-item">
-                        <code>${escapeHtml(t.unified_name)}</code>
-                        ${t.description ? `<div class="cap-desc">${escapeHtml(t.description)}</div>` : ''}
-                      </div>
-                    `).join('') : '<div class="cap-desc">No tools discovered.</div>'}
-                  </div>
-                  <div class="cap-box">
-                    <h4>Resources (${s.resources.length})</h4>
-                    ${s.resources.length ? s.resources.map(r => `
-                      <div class="cap-item">
-                        <code>${escapeHtml(r.uri)}</code>
-                        ${r.description ? `<div class="cap-desc">${escapeHtml(r.description)}</div>` : ''}
-                      </div>
-                    `).join('') : '<div class="cap-desc">No resources discovered.</div>'}
-                  </div>
-                  <div class="cap-box">
-                    <h4>Prompts (${s.prompts.length})</h4>
-                    ${s.prompts.length ? s.prompts.map(p => `
-                      <div class="cap-item">
-                        <code>${escapeHtml(p.unified_name)}</code>
-                        ${p.description ? `<div class="cap-desc">${escapeHtml(p.description)}</div>` : ''}
-                      </div>
-                    `).join('') : '<div class="cap-desc">No prompts discovered.</div>'}
-                  </div>
-                </div>
-              </div>
             </div>
           `;
         } else {
           const app = item.data;
           const isAllowed = tool ? (item.enabledGlobally && item.allowedForTool) : item.enabledGlobally;
+          const isSelected = selectedConnections.has(`software:${app.id}`);
           const cliBadge = app.cli_executable ? `<span class="badge transport-badge">CLI Ready</span>` : '';
           return `
-            <div class="server-card ${isAllowed ? '' : 'dimmed'}">
+            <div class="server-card ${isAllowed ? '' : 'dimmed'} ${isSelected ? 'selected' : ''}" data-key="software:${escapeHtml(app.id)}">
               <div class="server-top">
                 <div class="server-title-row">
+                  <input type="checkbox" class="item-select-cb" ${isSelected ? 'checked' : ''} onchange="toggleConnectionSelection('software', '${escapeHtml(app.id)}', this.checked)" title="Select ${escapeHtml(app.name)} for bulk delete" aria-label="Select ${escapeHtml(app.name)}" />
                   ${tool ? `
                     <label class="switch" title="Allow ${escapeHtml(tool.name)} to use ${escapeHtml(app.name)} via MCP">
                       <input type="checkbox" ${isAllowed ? 'checked' : ''} onchange="toggleToolAccess('software', '${escapeHtml(app.id)}', this.checked)" />
@@ -1533,19 +1668,120 @@
                   ` : ''}
                 </div>
                 <div class="server-actions">
-                  <button class="btn-sm" onclick="launchSoftware('${escapeHtml(app.id)}')" ${app.enabled ? '' : 'disabled'}>Run / Open</button>
-                  <button class="btn-sm btn-danger" onclick="deleteSoftware('${escapeHtml(app.id)}')">Remove</button>
+                  <button class="btn-sm btn-primary" onclick="launchSoftware('${escapeHtml(app.id)}')" ${app.enabled ? '' : 'disabled'}>Run / Open</button>
+                  <button class="btn-icon" onclick="openEditSoftwareModal('${escapeHtml(app.id)}')" title="Edit &amp; manage ${escapeHtml(app.name)}" aria-label="Edit ${escapeHtml(app.name)}">${EDIT_ICON_SVG}</button>
                 </div>
               </div>
+              ${(app.description || app.version || !app.enabled) ? `
               <div class="server-meta">
-                <code>${escapeHtml(app.executable)}</code>
-                ${app.cli_executable ? `<span>CLI: <code>${escapeHtml(app.cli_executable)}</code></span>` : ''}
+                ${app.description ? `<span>${escapeHtml(app.description)}</span>` : ''}
                 ${app.version ? `<span>v${escapeHtml(app.version)}</span>` : ''}
-              </div>
+                ${!app.enabled ? `<span style="color:#fcd34d;">Globally disabled</span>` : ''}
+              </div>` : ''}
             </div>
           `;
         }
       }).join('');
+
+      updateBulkActionsBar();
+    }
+
+    function toggleConnectionSelection(kind, id, checked) {
+      const key = `${kind}:${id}`;
+      if (checked) {
+        selectedConnections.add(key);
+      } else {
+        selectedConnections.delete(key);
+      }
+      const card = Array.from(document.querySelectorAll('#connectionsList .server-card'))
+        .find(el => el.dataset.key === key);
+      if (card) card.classList.toggle('selected', checked);
+      updateBulkActionsBar();
+    }
+
+    function selectAllFilteredConnections() {
+      lastFilteredConnectionKeys.forEach(key => selectedConnections.add(key));
+      document.querySelectorAll('#connectionsList .server-card').forEach(card => {
+        if (selectedConnections.has(card.dataset.key)) {
+          card.classList.add('selected');
+          const cb = card.querySelector('.item-select-cb');
+          if (cb) cb.checked = true;
+        }
+      });
+      updateBulkActionsBar();
+    }
+
+    function clearConnectionSelection() {
+      selectedConnections.clear();
+      document.querySelectorAll('#connectionsList .server-card').forEach(card => {
+        card.classList.remove('selected');
+        const cb = card.querySelector('.item-select-cb');
+        if (cb) cb.checked = false;
+      });
+      updateBulkActionsBar();
+    }
+
+    function updateBulkActionsBar() {
+      const bar = document.getElementById('bulkActionsBar');
+      const countEl = document.getElementById('bulkSelectedCount');
+      const selectAllBtn = document.getElementById('bulkSelectAllBtn');
+      const deleteBtn = document.getElementById('bulkDeleteBtn');
+      const count = selectedConnections.size;
+
+      bar.classList.toggle('visible', count > 0);
+      if (count === 0) return;
+
+      countEl.textContent = `${count} selected`;
+      deleteBtn.textContent = `Delete Selected (${count})`;
+      const allVisibleSelected = lastFilteredConnectionKeys.length > 0 &&
+        lastFilteredConnectionKeys.every(key => selectedConnections.has(key));
+      selectAllBtn.disabled = allVisibleSelected;
+      selectAllBtn.textContent = lastFilteredConnectionKeys.length
+        ? `Select All (${lastFilteredConnectionKeys.length})`
+        : 'Select All';
+    }
+
+    async function deleteSelectedConnections() {
+      const keys = Array.from(selectedConnections);
+      if (!keys.length) return;
+
+      const serverIds = [];
+      const softwareIds = [];
+      keys.forEach(key => {
+        const idx = key.indexOf(':');
+        const kind = key.slice(0, idx);
+        const id = key.slice(idx + 1);
+        if (kind === 'server') serverIds.push(id);
+        else if (kind === 'software') softwareIds.push(id);
+      });
+
+      const parts = [];
+      if (serverIds.length) parts.push(`${serverIds.length} MCP server${serverIds.length === 1 ? '' : 's'}`);
+      if (softwareIds.length) parts.push(`${softwareIds.length} local software`);
+
+      const confirmed = await showConfirmDialog({
+        title: 'Delete Selected Items',
+        message: `Delete ${keys.length} selected item${keys.length === 1 ? '' : 's'} (${parts.join(' and ')})?`,
+        confirmLabel: `Delete (${keys.length})`,
+      });
+      if (!confirmed) return;
+
+      const deleteOps = [
+        ...serverIds.map(id => api(`/api/servers/${encodeURIComponent(id)}`, { method: 'DELETE' })),
+        ...softwareIds.map(id => api(`/api/software/${encodeURIComponent(id)}`, { method: 'DELETE' })),
+      ];
+      const results = await Promise.allSettled(deleteOps);
+      const failed = results.filter(r => r.status === 'rejected');
+      const deletedCount = results.length - failed.length;
+
+      selectedConnections.clear();
+      await loadAll();
+
+      if (failed.length) {
+        showToast(`Deleted ${deletedCount} item(s), ${failed.length} failed`);
+      } else {
+        showToast(`Deleted ${deletedCount} item(s)`);
+      }
     }
 
     async function setToolAccessMode(mode) {
@@ -1563,6 +1799,26 @@
         });
         await loadAll();
         showToast(mode === 'all' ? `${tool.name}: Allowing all enabled software` : `${tool.name}: Custom selection mode`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function toggleToolExposure(toolId) {
+      const tool = aiToolsCache.find(t => t.id === toolId) || getSelectedTool();
+      if (!tool) return;
+      const next = tool.tool_exposure === 'router' ? 'flat' : 'router';
+      try {
+        await api(`/api/ai-tools/${encodeURIComponent(tool.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ tool_exposure: next }),
+        });
+        await loadAll();
+        showToast(
+          next === 'router'
+            ? `${tool.name}: Router mode enabled (4 static meta-tools)`
+            : `${tool.name}: Flat mode enabled (all tools in tools/list)`
+        );
       } catch (err) {
         showToast(err.message);
       }
@@ -1616,19 +1872,20 @@
           }),
         });
         await loadAll();
+        showToast(`${tool.name}: Cache refreshed & agent updated`);
       } catch (err) {
         showToast(err.message);
         await loadAll();
       }
     }
 
-    async function syncToolConfig(toolId, mode) {
+    async function syncToolConfig(toolId, transport = 'http') {
       try {
         const res = await api(`/api/ai-tools/${encodeURIComponent(toolId)}/sync`, {
           method: 'POST',
-          body: JSON.stringify({ mode }),
+          body: JSON.stringify({ transport }),
         });
-        showToast(`Synced ${mode} MCP config to ${res.config_path}`);
+        showToast(`Synced UnifiedMCP (${res.transport}) config to ${res.config_path}`);
       } catch (err) {
         showToast(err.message);
       }
@@ -1636,7 +1893,7 @@
 
     async function viewToolSnippet(toolId) {
       try {
-        const res = await api(`/api/ai-tools/${encodeURIComponent(toolId)}/snippet?mode=unified`);
+        const res = await api(`/api/ai-tools/${encodeURIComponent(toolId)}/snippet?transport=http`);
         document.getElementById('snippetTitle').textContent = `MCP Config for ${toolId}`;
         document.getElementById('snippetPath').textContent = res.config_path ? `Target file: ${res.config_path}` : 'Copy into your AI tool MCP configuration:';
         document.getElementById('snippetPre').textContent = JSON.stringify(res.snippet, null, 2);
@@ -1652,7 +1909,7 @@
         document.getElementById('snippetTitle').textContent = `${res.filename} (${res.tool_name})`;
         document.getElementById('snippetPath').textContent = res.exists
           ? `File: ${res.config_path}`
-          : `File does not exist yet: ${res.config_path} (click Sync UnifiedMCP or Sync Direct to create it)`;
+          : `File does not exist yet: ${res.config_path} (click Sync UnifiedMCP to create it)`;
         document.getElementById('snippetPre').textContent = res.exists
           ? (res.content || '(empty file)')
           : '(file not found on disk)';
@@ -1693,8 +1950,63 @@
       }
     }
 
+    let confirmResolve = null;
+
+    function showConfirmDialog({ title = 'Confirm', message, confirmLabel = 'Delete' }) {
+      if (confirmResolve) {
+        confirmResolve(false);
+        confirmResolve = null;
+      }
+
+      const backdrop = document.getElementById('confirmBackdrop');
+      const titleEl = document.getElementById('confirmTitle');
+      const messageEl = document.getElementById('confirmMessage');
+      const okBtn = document.getElementById('confirmOkBtn');
+      const cancelBtn = document.getElementById('confirmCancelBtn');
+
+      titleEl.textContent = title;
+      messageEl.textContent = message;
+      okBtn.textContent = confirmLabel;
+      backdrop.classList.add('open');
+
+      return new Promise(resolve => {
+        const cleanup = (result) => {
+          backdrop.classList.remove('open');
+          okBtn.removeEventListener('click', onOk);
+          cancelBtn.removeEventListener('click', onCancel);
+          backdrop.removeEventListener('click', onBackdrop);
+          document.removeEventListener('keydown', onKeyDown);
+          if (confirmResolve === cleanup) confirmResolve = null;
+          resolve(result);
+        };
+        const onOk = () => cleanup(true);
+        const onCancel = () => cleanup(false);
+        const onBackdrop = (e) => {
+          if (e.target === backdrop) cleanup(false);
+        };
+        const onKeyDown = (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            cleanup(false);
+          }
+        };
+
+        confirmResolve = cleanup;
+        okBtn.addEventListener('click', onOk);
+        cancelBtn.addEventListener('click', onCancel);
+        backdrop.addEventListener('click', onBackdrop);
+        document.addEventListener('keydown', onKeyDown);
+        cancelBtn.focus();
+      });
+    }
+
     async function deleteAITool(toolId) {
-      if (!confirm(`Remove AI tool '${toolId}' from UnifiedMCP?`)) return;
+      const confirmed = await showConfirmDialog({
+        title: 'Remove AI Tool',
+        message: `Remove AI tool '${toolId}' from UnifiedMCP?`,
+        confirmLabel: 'Remove',
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/ai-tools/${encodeURIComponent(toolId)}`, { method: 'DELETE' });
         if (selectedToolId === toolId) selectedToolId = null;
@@ -1778,9 +2090,13 @@
       }
     }
 
-    // AI Tool Auto-Detect Modal
+    // AI Agent Search & Add Modal
     function openAIToolDetectModal() {
+      aiDetectSearch = '';
+      const searchInput = document.getElementById('aiDetectSearchInput');
+      if (searchInput) searchInput.value = '';
       document.getElementById('aiDetectBackdrop').classList.add('open');
+      if (searchInput) setTimeout(() => searchInput.focus(), 0);
       runAIToolDetect();
     }
 
@@ -1790,31 +2106,56 @@
 
     async function runAIToolDetect() {
       const content = document.getElementById('aiDetectContent');
-      content.innerHTML = 'Scanning your machine for AI coding tools…';
+      content.innerHTML = 'Loading AI agents…';
       try {
-        detectedAITools = await api('/api/ai-tools/detect');
+        detectedAITools = await api('/api/ai-tools/detect?include_all=true');
         renderAIToolDetectList();
       } catch (err) {
         content.innerHTML = `<div class="error-box">${escapeHtml(err.message)}</div>`;
       }
     }
 
+    function _toAIToolPayload(t) {
+      return {
+        id: t.id,
+        name: t.name,
+        kind: t.kind,
+        executable: t.executable,
+        config_path: t.config_path,
+        config_format: t.config_format,
+        installed: !!t.installed,
+        description: t.description,
+        enabled: true,
+        access_mode: 'selected',
+      };
+    }
+
     function renderAIToolDetectList() {
       const content = document.getElementById('aiDetectContent');
-      if (!detectedAITools.length) {
-        content.innerHTML = '<div style="color:var(--muted);">No known AI coding tools were detected. You can add one manually with "+ Add".</div>';
+      const q = aiDetectSearch.trim().toLowerCase();
+      const filtered = detectedAITools.filter(t => {
+        if (!q) return true;
+        return `${t.name} ${t.id} ${t.kind} ${t.description || ''}`.toLowerCase().includes(q);
+      });
+
+      if (!filtered.length) {
+        const customBtn = q
+          ? `<div style="margin-top:10px;"><button type="button" class="btn-sm btn-primary" onclick="openAddCustomAIToolFromSearch()">+ Add "${escapeHtml(aiDetectSearch.trim())}" as Custom Agent</button></div>`
+          : '';
+        content.innerHTML = `<div style="color:var(--muted);padding:12px;">No matching AI agents found.${customBtn}</div>`;
         updateAISelectCount();
         return;
       }
-      content.innerHTML = `<div class="detect-list">${detectedAITools.map((t, idx) => `
+
+      content.innerHTML = `<div class="detect-list">${filtered.map(t => `
         <div class="detect-item">
           <div class="detect-item-left">
-            <input type="checkbox" class="ai-detect-cb" data-idx="${idx}" ${t.already_added ? 'disabled' : 'checked'} onchange="updateAISelectCount()" />
+            <input type="checkbox" class="ai-detect-cb" data-id="${escapeHtml(t.id)}" ${t.already_added ? 'disabled' : ''} onchange="updateAISelectCount()" />
             <div class="detect-item-body">
               <div class="detect-item-header">
                 <span class="detect-item-name">${escapeHtml(t.name)}</span>
                 <span class="kind-pill">${escapeHtml(t.kind)}</span>
-                <span class="detect-source">${escapeHtml(t.detection_source || 'Detected')}</span>
+                <span class="detect-source">${escapeHtml(t.installed ? (t.detection_source || 'Detected') : 'Available')}</span>
                 ${t.already_added ? '<span class="detect-warn">Already Added</span>' : ''}
               </div>
               <div class="detect-desc">${escapeHtml(t.description)}</div>
@@ -1822,9 +2163,42 @@
               ${t.config_path ? `<div class="detect-cmd">Config: ${escapeHtml(t.config_path)}</div>` : ''}
             </div>
           </div>
+          <div class="detect-actions">
+            <button type="button" class="btn-sm ${t.already_added ? '' : 'btn-primary'}" ${t.already_added ? 'disabled' : ''} onclick="addSingleDetectedAITool('${escapeHtml(t.id)}')">
+              ${t.already_added ? 'Added' : '+ Add'}
+            </button>
+          </div>
         </div>
       `).join('')}</div>`;
       updateAISelectCount();
+    }
+
+    function openAddCustomAIToolFromSearch() {
+      const name = aiDetectSearch.trim();
+      closeAIToolDetectModal();
+      openAddAIToolModal();
+      if (name) {
+        document.getElementById('aiName').value = name;
+        autoAISlug();
+      }
+    }
+
+    async function addSingleDetectedAITool(toolId) {
+      const t = detectedAITools.find(item => item.id === toolId);
+      if (!t || t.already_added) return;
+      try {
+        await api('/api/ai-tools', {
+          method: 'POST',
+          body: JSON.stringify(_toAIToolPayload(t)),
+        });
+        t.already_added = true;
+        selectedToolId = t.id;
+        renderAIToolDetectList();
+        await loadAll();
+        showToast(`Added ${t.name}`);
+      } catch (err) {
+        showToast(err.message);
+      }
     }
 
     function updateAISelectCount() {
@@ -1837,20 +2211,9 @@
     async function importSelectedAITools() {
       const toAdd = [];
       document.querySelectorAll('.ai-detect-cb:checked:not(:disabled)').forEach(cb => {
-        const t = detectedAITools[Number(cb.dataset.idx)];
+        const t = detectedAITools.find(item => item.id === cb.dataset.id);
         if (t) {
-          toAdd.push({
-            id: t.id,
-            name: t.name,
-            kind: t.kind,
-            executable: t.executable,
-            config_path: t.config_path,
-            config_format: t.config_format,
-            installed: true,
-            description: t.description,
-            enabled: true,
-            access_mode: 'selected',
-          });
+          toAdd.push(_toAIToolPayload(t));
         }
       });
       if (!toAdd.length) return;
@@ -1859,18 +2222,74 @@
           method: 'POST',
           body: JSON.stringify({ ai_tools: toAdd }),
         });
+        if (res.added && res.added.length > 0) {
+          selectedToolId = res.added[0].id;
+        }
         closeAIToolDetectModal();
         await loadAll();
-        showToast(`Added ${res.added.length} AI tool(s)`);
+        showToast(`Added ${res.added.length} AI agent(s)`);
       } catch (err) {
         showToast(err.message);
       }
     }
 
     // Existing Server & Software Actions
-    function toggleCapabilities(id) {
-      document.getElementById(`drawer-${id}`)?.classList.toggle('open');
+    function openCapabilitiesModal(id) {
+      const s = serversCache.find(item => item.config.id === id);
+      if (!s) return;
+      const c = s.config;
+      document.getElementById('capabilitiesTitle').textContent = `${c.name} — Tools & Capabilities`;
+      document.getElementById('capabilitiesSubtitle').textContent =
+        `${c.id} · ${s.status} · ${s.tools.length} tool(s), ${s.resources.length} resource(s), ${s.prompts.length} prompt(s)`;
+
+      const content = document.getElementById('capabilitiesContent');
+      content.innerHTML = `
+        ${s.error ? `<div class="error-box" style="margin-bottom:12px;">${escapeHtml(s.error)}</div>` : ''}
+        <div class="cap-grid">
+          <div class="cap-box">
+            <h4>Tools (${s.tools.length})</h4>
+            ${s.tools.length ? s.tools.map(t => `
+              <div class="cap-item">
+                <code>${escapeHtml(t.unified_name)}</code>
+                ${t.description ? `<div class="cap-desc">${escapeHtml(t.description)}</div>` : ''}
+              </div>
+            `).join('') : '<div class="cap-desc">No tools discovered.</div>'}
+          </div>
+          <div class="cap-box">
+            <h4>Resources (${s.resources.length})</h4>
+            ${s.resources.length ? s.resources.map(r => `
+              <div class="cap-item">
+                <code>${escapeHtml(r.uri)}</code>
+                ${r.description ? `<div class="cap-desc">${escapeHtml(r.description)}</div>` : ''}
+              </div>
+            `).join('') : '<div class="cap-desc">No resources discovered.</div>'}
+          </div>
+          <div class="cap-box">
+            <h4>Prompts (${s.prompts.length})</h4>
+            ${s.prompts.length ? s.prompts.map(p => `
+              <div class="cap-item">
+                <code>${escapeHtml(p.unified_name)}</code>
+                ${p.description ? `<div class="cap-desc">${escapeHtml(p.description)}</div>` : ''}
+              </div>
+            `).join('') : '<div class="cap-desc">No prompts discovered.</div>'}
+          </div>
+        </div>
+      `;
+      document.getElementById('capabilitiesBackdrop').classList.add('open');
     }
+
+    function closeCapabilitiesModal() {
+      document.getElementById('capabilitiesBackdrop').classList.remove('open');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !document.getElementById('confirmBackdrop')?.classList.contains('open')) {
+        const capBackdrop = document.getElementById('capabilitiesBackdrop');
+        if (capBackdrop?.classList.contains('open')) {
+          closeCapabilitiesModal();
+        }
+      }
+    });
 
     async function reconnectServer(id) {
       try {
@@ -1882,10 +2301,16 @@
       }
     }
 
-    async function deleteServer(id) {
-      if (!confirm(`Delete MCP server '${id}'?`)) return;
+    async function deleteServer(id, closeAfter = false) {
+      const confirmed = await showConfirmDialog({
+        title: 'Delete MCP Server',
+        message: `Delete MCP server '${id}'?`,
+        confirmLabel: 'Delete',
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (closeAfter) closeModal();
         await loadAll();
         showToast(`Deleted ${id}`);
       } catch (err) {
@@ -1896,16 +2321,31 @@
     async function launchSoftware(id) {
       try {
         const res = await api(`/api/software/${encodeURIComponent(id)}/launch`, { method: 'POST' });
-        showToast(`Launched ${res.name} (PID ${res.pid})`);
+        showToast(`Opened ${res.name} (PID ${res.pid})`);
       } catch (err) {
         showToast(err.message);
       }
     }
 
-    async function deleteSoftware(id) {
-      if (!confirm(`Remove local software '${id}'?`)) return;
+    async function launchServer(id) {
+      try {
+        const res = await api(`/api/servers/${encodeURIComponent(id)}/launch`, { method: 'POST' });
+        showToast(`Opened ${res.name} (PID ${res.pid})`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function deleteSoftware(id, closeAfter = false) {
+      const confirmed = await showConfirmDialog({
+        title: 'Remove Local Software',
+        message: `Remove local software '${id}'?`,
+        confirmLabel: 'Remove',
+      });
+      if (!confirmed) return;
       try {
         await api(`/api/software/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (closeAfter) closeSoftwareModal();
         await loadAll();
         showToast(`Removed ${id}`);
       } catch (err) {
@@ -1914,12 +2354,23 @@
     }
 
     // Add / Edit MCP Server Modal
+    function updateFullCommandPreview() {
+      const cmd = document.getElementById('fieldCommand').value.trim();
+      const args = document.getElementById('fieldArgs').value
+        .split('\n')
+        .map(s => s.trim())
+        .filter(Boolean);
+      document.getElementById('fieldFullCommand').value = [cmd, ...args].filter(Boolean).join(' ');
+    }
+
     function openAddModal() {
       editingId = null;
       document.getElementById('modalTitle').textContent = 'Add MCP Server';
+      document.getElementById('serverModalActions').style.display = 'none';
       document.getElementById('serverForm').reset();
       document.getElementById('fieldId').disabled = false;
       document.getElementById('fieldEnabled').checked = true;
+      updateFullCommandPreview();
       toggleTransportFields();
       document.getElementById('formError').style.display = 'none';
       document.getElementById('modalBackdrop').classList.add('open');
@@ -1931,6 +2382,8 @@
       const c = srv.config;
       editingId = id;
       document.getElementById('modalTitle').textContent = `Edit ${c.name}`;
+      document.getElementById('serverModalActions').style.display = 'flex';
+      document.getElementById('modalReconnectBtn').disabled = !c.enabled;
       document.getElementById('fieldName').value = c.name;
       document.getElementById('fieldId').value = c.id;
       document.getElementById('fieldId').disabled = true;
@@ -1943,6 +2396,7 @@
       document.getElementById('fieldUrl').value = c.url || '';
       document.getElementById('fieldHeaders').value = Object.entries(c.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
       document.getElementById('fieldEnabled').checked = c.enabled;
+      updateFullCommandPreview();
       toggleTransportFields();
       document.getElementById('formError').style.display = 'none';
       document.getElementById('modalBackdrop').classList.add('open');
@@ -1950,6 +2404,54 @@
 
     function closeModal() {
       document.getElementById('modalBackdrop').classList.remove('open');
+    }
+
+    // Edit Local Software Modal
+    function openEditSoftwareModal(id) {
+      const app = softwareCache.find(a => a.id === id);
+      if (!app) return;
+      editingSoftwareId = id;
+      document.getElementById('softwareModalTitle').textContent = `Edit ${app.name}`;
+      document.getElementById('swName').value = app.name;
+      document.getElementById('swId').value = app.id;
+      document.getElementById('swExecutable').value = app.executable || '';
+      document.getElementById('swCliExecutable').value = app.cli_executable || '';
+      document.getElementById('swCwd').value = app.cwd || '';
+      document.getElementById('swDescription').value = app.description || '';
+      document.getElementById('swEnabled').checked = !!app.enabled;
+      document.getElementById('swFormError').style.display = 'none';
+      document.getElementById('softwareModalBackdrop').classList.add('open');
+    }
+
+    function closeSoftwareModal() {
+      document.getElementById('softwareModalBackdrop').classList.remove('open');
+    }
+
+    async function handleSoftwareFormSubmit(e) {
+      e.preventDefault();
+      if (!editingSoftwareId) return;
+      const errEl = document.getElementById('swFormError');
+      errEl.style.display = 'none';
+      const payload = {
+        name: document.getElementById('swName').value.trim(),
+        executable: document.getElementById('swExecutable').value.trim(),
+        cli_executable: document.getElementById('swCliExecutable').value.trim() || null,
+        cwd: document.getElementById('swCwd').value.trim() || null,
+        description: document.getElementById('swDescription').value.trim(),
+        enabled: document.getElementById('swEnabled').checked,
+      };
+      try {
+        await api(`/api/software/${encodeURIComponent(editingSoftwareId)}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        closeSoftwareModal();
+        await loadAll();
+        showToast('Software saved');
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = 'block';
+      }
     }
 
     function autoSlug() {
@@ -2106,6 +2608,11 @@
                     <div class="detect-cmd">${escapeHtml(item.executable || item.command || item.url || '')}</div>
                   </div>
                 </div>
+                ${activeDetectTab === 'computer' && item.executable ? `
+                  <div class="detect-actions">
+                    <button type="button" class="btn-sm" onclick="launchDetectedSoftware(${idx})">Run / Open</button>
+                  </div>
+                ` : ''}
               </div>
             `).join('') : '<div style="color:var(--muted);padding:12px;">No matching items found.</div>'}
           </div>
@@ -2119,6 +2626,20 @@
       const btn = document.getElementById('importSelectedBtn');
       btn.disabled = count === 0;
       btn.textContent = `Add Selected (${count})`;
+    }
+
+    async function launchDetectedSoftware(idx) {
+      const item = detectedItems[idx];
+      if (!item || !item.executable) return;
+      try {
+        const res = await api('/api/detect/launch-software', {
+          method: 'POST',
+          body: JSON.stringify({ executable: item.executable, name: item.name }),
+        });
+        showToast(`Opened ${res.name} (PID ${res.pid})`);
+      } catch (err) {
+        showToast(err.message);
+      }
     }
 
     async function importSelectedDetected() {

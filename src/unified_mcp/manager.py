@@ -9,7 +9,7 @@ import subprocess
 from contextlib import AsyncExitStack
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 import httpx2
 import mcp.types as types
@@ -216,6 +216,26 @@ class MCPServerManager:
         self.store = store
         self._connections: dict[str, _ManagedConnection] = {}
         self._lock = asyncio.Lock()
+        self._catalog_listeners: list[Callable[[], Awaitable[None]]] = []
+
+    def register_catalog_listener(self, listener: Callable[[], Awaitable[None]]) -> None:
+        self._catalog_listeners.append(listener)
+
+    def _notify_catalog_changed(self) -> None:
+        if not self._catalog_listeners:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self._dispatch_catalog_changed())
+
+    async def _dispatch_catalog_changed(self) -> None:
+        for listener in list(self._catalog_listeners):
+            try:
+                await listener()
+            except Exception as exc:
+                logger.debug("Catalog listener notification failed: %s", exc)
 
     async def start_all(self) -> None:
         configs = self.store.list_servers()
@@ -246,6 +266,7 @@ class MCPServerManager:
         async with self._lock:
             self._connections[server_id] = conn
         await conn.start()
+        self._notify_catalog_changed()
         return self.get_server_state(server_id)
 
     async def disconnect_server(self, server_id: str) -> None:
@@ -253,6 +274,7 @@ class MCPServerManager:
             conn = self._connections.pop(server_id, None)
         if conn:
             await conn.stop()
+            self._notify_catalog_changed()
 
     async def reconnect_server(self, server_id: str) -> ServerStateResponse:
         return await self.connect_server(server_id)
@@ -264,9 +286,25 @@ class MCPServerManager:
         conn = self._connections.get(server_id)
         if conn and conn.status == "connected":
             await conn.refresh_capabilities()
+            self._notify_catalog_changed()
         elif config.enabled:
             return await self.connect_server(server_id)
         return self.get_server_state(server_id)
+
+    async def refresh_client_catalog(self, client_id: str | None = None) -> None:
+        """Refresh cached tools/resources/prompts from connected servers and notify MCP sessions."""
+        tasks = []
+        for config in self.store.list_servers():
+            if not config.enabled:
+                continue
+            if client_id is not None and not self._is_server_allowed_for_client(config.id, client_id):
+                continue
+            conn = self._connections.get(config.id)
+            if conn and conn.status == "connected":
+                tasks.append(conn.refresh_capabilities())
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._notify_catalog_changed()
 
     async def create_server(self, req: ServerCreateRequest) -> ServerStateResponse:
         config = req.to_server_config()
@@ -301,6 +339,47 @@ class MCPServerManager:
     async def delete_server(self, server_id: str) -> None:
         await self.disconnect_server(server_id)
         self.store.delete_server(server_id)
+
+    def _resolve_server_program(
+        self, config: MCPServerConfig
+    ) -> tuple[str, list[str], str | None]:
+        """Resolve the actual GUI/desktop program to open for an MCP server when possible."""
+        if config.command:
+            cmd_path = Path(config.command)
+            stem_lower = cmd_path.stem.lower()
+            for suffix in ("-cli", "_cli"):
+                if stem_lower.endswith(suffix):
+                    base_stem = cmd_path.stem[: -len(suffix)]
+                    candidate = cmd_path.with_name(f"{base_stem}{cmd_path.suffix}")
+                    if candidate.is_file():
+                        return str(candidate), [], config.cwd or str(candidate.parent)
+                    if platform.system() == "Windows":
+                        exe_candidate = cmd_path.with_name(f"{base_stem}.exe")
+                        if exe_candidate.is_file():
+                            return str(exe_candidate), [], config.cwd or str(exe_candidate.parent)
+
+        config_name_norm = config.name.strip().lower()
+        for app in self.store.list_software():
+            if app.id == config.id or app.name.strip().lower() == config_name_norm:
+                if Path(app.executable).exists():
+                    return app.executable, list(app.default_args), app.cwd
+
+        if config.transport != TransportType.STDIO or not config.command:
+            raise ValueError(f"Server '{config.name}' ({config.id}) is not a local stdio command.")
+        return config.command, list(config.args), config.cwd
+
+    def launch_server(self, server_id: str) -> dict[str, Any]:
+        config = self.store.get_server(server_id)
+        if not config:
+            raise KeyError(f"Server '{server_id}' not found.")
+        executable, args, cwd = self._resolve_server_program(config)
+        pid, cmd = self._launch_detached(executable, args, cwd=cwd)
+        return {
+            "id": config.id,
+            "name": config.name,
+            "pid": pid,
+            "command": cmd,
+        }
 
     def get_server_state(self, server_id: str) -> ServerStateResponse:
         config = self.store.get_server(server_id)
@@ -372,7 +451,9 @@ class MCPServerManager:
 
     def create_software(self, req: LocalSoftwareCreateRequest) -> LocalSoftwareConfig:
         config = req.to_software_config()
-        return self.store.add_software(config)
+        saved = self.store.add_software(config)
+        self._notify_catalog_changed()
+        return saved
 
     def update_software(
         self, app_id: str, req: LocalSoftwareUpdateRequest
@@ -384,13 +465,16 @@ class MCPServerManager:
         for key, value in req.model_dump(exclude_unset=True).items():
             data[key] = value
         updated = LocalSoftwareConfig.model_validate(data)
-        return self.store.update_software(app_id, updated)
+        saved = self.store.update_software(app_id, updated)
+        self._notify_catalog_changed()
+        return saved
 
     def set_software_enabled(self, app_id: str, enabled: bool) -> LocalSoftwareConfig:
         return self.update_software(app_id, LocalSoftwareUpdateRequest(enabled=enabled))
 
     def delete_software(self, app_id: str) -> None:
         self.store.delete_software(app_id)
+        self._notify_catalog_changed()
 
     def _launch_detached(
         self,
@@ -405,6 +489,10 @@ class MCPServerManager:
         cmd: list[str]
         if platform.system() == "Windows" and executable.lower().startswith("shell:"):
             cmd = ["explorer.exe", executable]
+        elif platform.system() == "Windows" and executable.lower().endswith((".cmd", ".bat")):
+            cmd = ["cmd.exe", "/c", executable, *extra]
+            if file_path:
+                cmd.append(file_path)
         elif platform.system() == "Darwin" and executable.endswith(".app"):
             cmd = ["open", "-a", executable]
             if file_path:
@@ -426,9 +514,7 @@ class MCPServerManager:
             if console:
                 popen_kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
             else:
-                popen_kwargs["creationflags"] = (
-                    subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-                )
+                popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:
             popen_kwargs["start_new_session"] = True
 
@@ -677,6 +763,7 @@ class MCPServerManager:
             "description",
             "enabled",
             "access_mode",
+            "tool_exposure",
             "allowed_servers",
             "allowed_software",
         ):
@@ -686,10 +773,13 @@ class MCPServerManager:
                     val = list(dict.fromkeys(val))
                 updates[field] = val
         updated = existing.model_copy(update=updates)
-        return self.store.update_ai_tool(tool_id, updated)
+        saved = self.store.update_ai_tool(tool_id, updated)
+        self._notify_catalog_changed()
+        return saved
 
     def delete_ai_tool(self, tool_id: str) -> None:
         self.store.delete_ai_tool(tool_id)
+        self._notify_catalog_changed()
 
     def launch_ai_tool(self, tool_id: str) -> dict[str, Any]:
         tool = self.get_ai_tool(tool_id)
@@ -731,7 +821,97 @@ class MCPServerManager:
     # Unified MCP aggregation & routing
     # ------------------------------------------------------------------
 
-    def get_all_tools(self, client_id: str | None = None) -> list[types.Tool]:
+    def _is_router_mode(self, client_id: str | None) -> bool:
+        if client_id is None:
+            return False
+        tool = self.store.get_ai_tool(client_id)
+        return tool is not None and tool.enabled and tool.tool_exposure == "router"
+
+    @staticmethod
+    def _get_router_meta_tools() -> list[types.Tool]:
+        return [
+            types.Tool(
+                name="unified__list_servers",
+                description=(
+                    "List all connected downstream MCP servers and enabled local software "
+                    "accessible to this client, along with tool counts."
+                ),
+                input_schema={"type": "object", "properties": {}},
+            ),
+            types.Tool(
+                name="unified__find_tools",
+                description=(
+                    "Search available tools across connected downstream MCP servers and local "
+                    "software by keyword, server_id, or pagination."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Case-insensitive substring to match tool name or description.",
+                        },
+                        "server_id": {
+                            "type": "string",
+                            "description": "Optional server id (or 'software' for local software tools).",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Maximum number of matching tools to return (default 50, max 200).",
+                        },
+                        "offset": {
+                            "type": "integer",
+                            "description": "Pagination offset (default 0).",
+                        },
+                    },
+                },
+            ),
+            types.Tool(
+                name="unified__describe_tool",
+                description=(
+                    "Get the full input/output schema and description for a specific tool "
+                    "discovered via unified__find_tools."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "tool_name": {
+                            "type": "string",
+                            "description": "Unified tool name (<server_id>__<tool>) or bare tool name when server_id is given.",
+                        },
+                        "server_id": {
+                            "type": "string",
+                            "description": "Optional downstream server id (or 'software').",
+                        },
+                    },
+                    "required": ["tool_name"],
+                },
+            ),
+            types.Tool(
+                name="unified__call_tool",
+                description="Execute any allowed downstream MCP tool or local software tool.",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "tool_name": {
+                            "type": "string",
+                            "description": "Unified tool name (<server_id>__<tool>) or bare tool name when server_id is given.",
+                        },
+                        "server_id": {
+                            "type": "string",
+                            "description": "Optional downstream server id (or 'software').",
+                        },
+                        "arguments": {
+                            "type": "object",
+                            "description": "Arguments object to pass to the target tool.",
+                        },
+                    },
+                    "required": ["tool_name"],
+                },
+            ),
+        ]
+
+    def _get_flat_tools(self, client_id: str | None = None) -> list[types.Tool]:
         aggregated: list[types.Tool] = []
         for config in self.store.list_servers():
             if not config.enabled:
@@ -757,6 +937,190 @@ class MCPServerManager:
         aggregated.extend(self._get_software_tools(client_id=client_id))
         return aggregated
 
+    def get_all_tools(self, client_id: str | None = None) -> list[types.Tool]:
+        if self._is_router_mode(client_id):
+            if client_id is not None:
+                tool = self.store.get_ai_tool(client_id)
+                if tool is None or not tool.enabled:
+                    return []
+            return self._get_router_meta_tools()
+        return self._get_flat_tools(client_id=client_id)
+
+    @staticmethod
+    def _resolve_router_tool_name(tool_name: str, server_id: str | None = None) -> str:
+        cleaned_tool = tool_name.strip()
+        if server_id and server_id.strip():
+            sid = server_id.strip()
+            if not cleaned_tool.startswith(f"{sid}{NAMESPACE_SEP}"):
+                return make_unified_name(sid, cleaned_tool)
+        return cleaned_tool
+
+    async def _call_router_meta_tool(
+        self,
+        unified_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        client_id: str | None = None,
+    ) -> types.CallToolResult:
+        args = arguments or {}
+
+        if unified_name == "unified__list_servers":
+            servers: list[dict[str, Any]] = []
+            for config in self.store.list_servers():
+                if not config.enabled or not self._is_server_allowed_for_client(config.id, client_id):
+                    continue
+                conn = self._connections.get(config.id)
+                if not conn or conn.status != "connected":
+                    continue
+                servers.append(
+                    {
+                        "id": config.id,
+                        "name": config.name,
+                        "description": config.description,
+                        "tool_count": len(conn.tools),
+                        "resource_count": len(conn.resources),
+                        "prompt_count": len(conn.prompts),
+                    }
+                )
+            software = [
+                {
+                    "id": app.id,
+                    "name": app.name,
+                    "description": app.description,
+                    "has_cli": bool(app.cli_executable),
+                }
+                for app in self.store.list_software()
+                if app.enabled and self._is_software_allowed_for_client(app.id, client_id)
+            ]
+            return types.CallToolResult(
+                content=[
+                    types.TextContent(
+                        type="text",
+                        text=json.dumps({"servers": servers, "software": software}, indent=2),
+                    )
+                ],
+                is_error=False,
+            )
+
+        if unified_name == "unified__find_tools":
+            query = str(args.get("query") or "").strip().lower()
+            server_filter = str(args.get("server_id") or "").strip()
+            try:
+                limit = max(1, min(int(args.get("limit", 50)), 200))
+            except (TypeError, ValueError):
+                limit = 50
+            try:
+                offset = max(0, int(args.get("offset", 0)))
+            except (TypeError, ValueError):
+                offset = 0
+
+            all_tools = self._get_flat_tools(client_id=client_id)
+            matches: list[dict[str, Any]] = []
+            for t in all_tools:
+                try:
+                    sid, raw_name = split_unified_name(t.name)
+                except ValueError:
+                    sid, raw_name = "", t.name
+                if server_filter and sid != server_filter:
+                    continue
+                if query:
+                    haystack = f"{t.name} {raw_name} {t.description or ''}".lower()
+                    if query not in haystack:
+                        continue
+                matches.append(
+                    {
+                        "unified_name": t.name,
+                        "server_id": sid,
+                        "name": raw_name,
+                        "description": t.description or "",
+                    }
+                )
+            page = matches[offset : offset + limit]
+            return types.CallToolResult(
+                content=[
+                    types.TextContent(
+                        type="text",
+                        text=json.dumps(
+                            {
+                                "total": len(matches),
+                                "offset": offset,
+                                "limit": limit,
+                                "tools": page,
+                            },
+                            indent=2,
+                        ),
+                    )
+                ],
+                is_error=False,
+            )
+
+        if unified_name == "unified__describe_tool":
+            raw_tool_name = str(args.get("tool_name") or "").strip()
+            if not raw_tool_name:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text="Missing required argument 'tool_name'.")],
+                    is_error=True,
+                )
+            target_name = self._resolve_router_tool_name(raw_tool_name, args.get("server_id"))
+            for t in self._get_flat_tools(client_id=client_id):
+                if t.name == target_name:
+                    try:
+                        sid, raw_name = split_unified_name(t.name)
+                    except ValueError:
+                        sid, raw_name = "", t.name
+                    payload = {
+                        "unified_name": t.name,
+                        "server_id": sid,
+                        "name": raw_name,
+                        "description": t.description or "",
+                        "input_schema": t.input_schema,
+                        "output_schema": t.output_schema,
+                    }
+                    return types.CallToolResult(
+                        content=[types.TextContent(type="text", text=json.dumps(payload, indent=2))],
+                        is_error=False,
+                    )
+            return types.CallToolResult(
+                content=[
+                    types.TextContent(
+                        type="text",
+                        text=f"Tool '{target_name}' not found or not enabled for this client.",
+                    )
+                ],
+                is_error=True,
+            )
+
+        if unified_name == "unified__call_tool":
+            raw_tool_name = str(args.get("tool_name") or "").strip()
+            if not raw_tool_name:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text="Missing required argument 'tool_name'.")],
+                    is_error=True,
+                )
+            target_name = self._resolve_router_tool_name(raw_tool_name, args.get("server_id"))
+            if target_name.startswith(f"unified{NAMESPACE_SEP}"):
+                return types.CallToolResult(
+                    content=[
+                        types.TextContent(
+                            type="text",
+                            text="Cannot invoke unified__* meta-tools recursively via unified__call_tool.",
+                        )
+                    ],
+                    is_error=True,
+                )
+            target_args = args.get("arguments")
+            if target_args is not None and not isinstance(target_args, dict):
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text="'arguments' must be an object.")],
+                    is_error=True,
+                )
+            return await self.call_tool(target_name, target_args or {}, client_id=client_id)
+
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text=f"Unknown meta-tool '{unified_name}'.")],
+            is_error=True,
+        )
+
     async def call_tool(
         self,
         unified_name: str,
@@ -764,6 +1128,8 @@ class MCPServerManager:
         *,
         client_id: str | None = None,
     ) -> types.CallToolResult:
+        if unified_name.startswith(f"unified{NAMESPACE_SEP}"):
+            return await self._call_router_meta_tool(unified_name, arguments, client_id=client_id)
         # Handle built-in local software tools
         if unified_name == "software__list":
             apps = [

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import weakref
 from typing import Any
 
 import mcp.types as types
@@ -18,6 +19,43 @@ current_client_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 
 
+class UnifiedMCPServer(Server[Any]):
+    """Low-level MCP Server that advertises listChanged capabilities by default."""
+
+    _DEFAULT_NOTIFICATIONS = NotificationOptions(
+        tools_changed=True,
+        resources_changed=True,
+        prompts_changed=True,
+    )
+
+    def create_initialization_options(
+        self,
+        notification_options: NotificationOptions | None = None,
+        experimental_capabilities: dict[str, dict[str, Any]] | None = None,
+        extensions: dict[str, dict[str, Any]] | None = None,
+    ) -> Any:
+        return super().create_initialization_options(
+            notification_options=notification_options or self._DEFAULT_NOTIFICATIONS,
+            experimental_capabilities=experimental_capabilities,
+            extensions=extensions,
+        )
+
+    def get_capabilities(
+        self,
+        notification_options: NotificationOptions | None = None,
+        experimental_capabilities: dict[str, dict[str, Any]] | None = None,
+        extensions: dict[str, dict[str, Any]] | None = None,
+        *,
+        protocol_version: str | None = None,
+    ) -> types.ServerCapabilities:
+        return super().get_capabilities(
+            notification_options=notification_options or self._DEFAULT_NOTIFICATIONS,
+            experimental_capabilities=experimental_capabilities,
+            extensions=extensions,
+            protocol_version=protocol_version,
+        )
+
+
 def create_unified_mcp_server(
     manager: MCPServerManager,
     *,
@@ -25,17 +63,37 @@ def create_unified_mcp_server(
 ) -> Server[Any]:
     """Create a low-level MCP Server that proxies enabled downstream MCP servers and software."""
 
+    active_sessions: weakref.WeakSet[Any] = weakref.WeakSet()
+
+    def _track_session(ctx: Any) -> None:
+        session = getattr(ctx, "session", None)
+        if session is not None:
+            active_sessions.add(session)
+
+    async def _notify_sessions() -> None:
+        for session in list(active_sessions):
+            try:
+                await session.send_tool_list_changed()
+                await session.send_resource_list_changed()
+                await session.send_prompt_list_changed()
+            except Exception:
+                active_sessions.discard(session)
+
+    manager.register_catalog_listener(_notify_sessions)
+
     def _effective_client_id() -> str | None:
         return current_client_id.get() if client_id is None else client_id
 
     async def handle_list_tools(
         ctx: Any, params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
+        _track_session(ctx)
         return types.ListToolsResult(tools=manager.get_all_tools(client_id=_effective_client_id()))
 
     async def handle_call_tool(
         ctx: Any, params: types.CallToolRequestParams
     ) -> types.CallToolResult:
+        _track_session(ctx)
         return await manager.call_tool(
             params.name, params.arguments, client_id=_effective_client_id()
         )
@@ -43,6 +101,7 @@ def create_unified_mcp_server(
     async def handle_list_resources(
         ctx: Any, params: types.PaginatedRequestParams | None
     ) -> types.ListResourcesResult:
+        _track_session(ctx)
         return types.ListResourcesResult(
             resources=manager.get_all_resources(client_id=_effective_client_id())
         )
@@ -50,11 +109,13 @@ def create_unified_mcp_server(
     async def handle_read_resource(
         ctx: Any, params: types.ReadResourceRequestParams
     ) -> types.ReadResourceResult:
+        _track_session(ctx)
         return await manager.read_resource(str(params.uri), client_id=_effective_client_id())
 
     async def handle_list_prompts(
         ctx: Any, params: types.PaginatedRequestParams | None
     ) -> types.ListPromptsResult:
+        _track_session(ctx)
         return types.ListPromptsResult(
             prompts=manager.get_all_prompts(client_id=_effective_client_id())
         )
@@ -62,11 +123,12 @@ def create_unified_mcp_server(
     async def handle_get_prompt(
         ctx: Any, params: types.GetPromptRequestParams
     ) -> types.GetPromptResult:
+        _track_session(ctx)
         return await manager.get_prompt(
             params.name, params.arguments, client_id=_effective_client_id()
         )
 
-    return Server(
+    return UnifiedMCPServer(
         name="unified-mcp",
         version=__version__,
         instructions=(

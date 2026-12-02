@@ -53,6 +53,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="(stdio mode only) Disable the background Web UI server.",
     )
     parser.add_argument(
+        "--client-id",
+        default=None,
+        help="(stdio mode only) Scope exposed servers and software to a specific AI tool ID.",
+    )
+    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -64,7 +69,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 async def _run_stdio_mode(args: argparse.Namespace) -> None:
     store = ConfigStore(args.config)
     manager = MCPServerManager(store)
-    mcp_server = create_unified_mcp_server(manager)
+    mcp_server = create_unified_mcp_server(manager, client_id=args.client_id)
 
     await manager.start_all()
 

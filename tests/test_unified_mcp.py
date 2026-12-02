@@ -417,7 +417,19 @@ def test_ai_tool_config_sync_and_detection(tmp_path: Path) -> None:
     assert isinstance(detected, list)
 
     target_cfg = tmp_path / "cursor_mcp.json"
-    target_cfg.write_text(json.dumps({"unrelatedKey": True, "mcpServers": {"keep-me": {"command": "echo"}}}), encoding="utf-8")
+    target_cfg.write_text(
+        json.dumps(
+            {
+                "unrelatedKey": True,
+                "mcpServers": {
+                    "keep-me": {"command": "echo"},
+                    "srv-a": {"command": "python", "args": ["a.py"]},
+                    "unified-software": {"url": "http://127.0.0.1:8000/clients/grok-build/mcp", "type": "http"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
 
     tool = AIToolConfig(
         id="grok-build",
@@ -437,21 +449,37 @@ def test_ai_tool_config_sync_and_detection(tmp_path: Path) -> None:
         LocalSoftwareConfig(id="app-1", name="App One", executable="app1.exe"),
     ]
 
-    # Unified sync
-    res_unified = sync_ai_tool_config(tool, servers, software, base_url="http://127.0.0.1:8000", mode="unified")
-    assert res_unified["written"] is True
+    # Unified HTTP sync writes unified-mcp, preserves unrelated keys, and prunes legacy direct entries
+    res_http = sync_ai_tool_config(tool, servers, software, base_url="http://127.0.0.1:8000", transport="http")
+    assert res_http["written"] is True
+    assert res_http["transport"] == "http"
     data = json.loads(target_cfg.read_text(encoding="utf-8"))
     assert data["unrelatedKey"] is True
     assert data["mcpServers"]["keep-me"] == {"command": "echo"}
+    assert "srv-a" not in data["mcpServers"]
+    assert "unified-software" not in data["mcpServers"]
     assert data["mcpServers"]["unified-mcp"]["url"] == "http://127.0.0.1:8000/clients/grok-build/mcp"
 
-    # Direct sync only includes allowed server srv-a (not srv-b) + unified-software
-    res_direct = sync_ai_tool_config(tool, servers, software, base_url="http://127.0.0.1:8000", mode="direct")
-    assert res_direct["written"] is True
+    # Unified stdio sync writes an on-demand stdio entry scoped to the tool
+    res_stdio = sync_ai_tool_config(tool, servers, software, base_url="http://127.0.0.1:8000", transport="stdio")
+    assert res_stdio["written"] is True
+    assert res_stdio["transport"] == "stdio"
     data2 = json.loads(target_cfg.read_text(encoding="utf-8"))
-    assert "srv-a" in data2["mcpServers"]
-    assert "srv-b" not in data2["mcpServers"]
-    assert "unified-software" in data2["mcpServers"]
+    assert data2["mcpServers"]["keep-me"] == {"command": "echo"}
+    stdio_entry = data2["mcpServers"]["unified-mcp"]
+    assert "command" in stdio_entry
+    assert "--transport" in stdio_entry["args"]
+    assert "stdio" in stdio_entry["args"]
+    assert "--no-ui" in stdio_entry["args"]
+    assert "--client-id" in stdio_entry["args"]
+    assert "grok-build" in stdio_entry["args"]
+
+    from unified_mcp.cli import parse_args
+
+    parsed = parse_args(["--transport", "stdio", "--no-ui", "--client-id", "grok-build"])
+    assert parsed.transport == "stdio"
+    assert parsed.no_ui is True
+    assert parsed.client_id == "grok-build"
 
 
 @pytest.mark.asyncio
@@ -606,6 +634,426 @@ async def test_ai_tool_config_file_and_launch_endpoints(tmp_path: Path, monkeypa
             # Launch without executable -> 400
             res_no_exe = await client.post("/api/ai-tools/plain-tool/launch")
             assert res_no_exe.status_code == 400
+
+            # Launch detected software directly
+            res_detect_launch = await client.post(
+                "/api/detect/launch-software",
+                json={"executable": "C:\\Apps\\Blender.exe", "name": "Blender"},
+            )
+            assert res_detect_launch.status_code == 200
+            assert res_detect_launch.json()["pid"] == 43210
+            assert res_detect_launch.json()["name"] == "Blender"
+
+            # Launch connected stdio server program
+            r_srv = await client.post("/api/servers", json={
+                "id": "demo-app",
+                "name": "Demo App",
+                "transport": "stdio",
+                "command": sys.executable,
+                "args": [DUMMY_SERVER],
+                "enabled": False,
+            })
+            assert r_srv.status_code == 201
+            res_srv_launch = await client.post("/api/servers/demo-app/launch")
+            assert res_srv_launch.status_code == 200
+            assert res_srv_launch.json()["pid"] == 43210
+            assert res_srv_launch.json()["name"] == "Demo App"
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(serve_task, timeout=10.0)
+
+
+@pytest.mark.asyncio
+async def test_streamable_http_advertises_list_changed(tmp_path: Path) -> None:
+    import json
+
+    store = ConfigStore(tmp_path / "servers.json")
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=True)
+
+    port = _find_free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    serve_task = asyncio.create_task(server.serve())
+
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        async with httpx.AsyncClient(base_url=base_url, timeout=10.0) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/health")
+                    if r.status_code == 200:
+                        break
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(0.05)
+
+            resp = await client.post(
+                "/clients/antigravity/mcp",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                },
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "test-client", "version": "1.0"},
+                    },
+                },
+            )
+            assert resp.status_code == 200
+            payload = next(
+                json.loads(line[6:])
+                for line in resp.text.splitlines()
+                if line.startswith("data: ")
+            )
+            caps = payload["result"]["capabilities"]
+            assert caps["tools"]["listChanged"] is True
+            assert caps["resources"]["listChanged"] is True
+            assert caps["prompts"]["listChanged"] is True
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(serve_task, timeout=10.0)
+
+
+@pytest.mark.asyncio
+async def test_launch_server_prefers_sibling_gui_executable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_dir = tmp_path / "AniCraft"
+    app_dir.mkdir()
+    cli_exe = app_dir / "anicraft-cli.exe"
+    gui_exe = app_dir / "anicraft.exe"
+    cli_exe.write_bytes(b"cli")
+    gui_exe.write_bytes(b"gui")
+
+    store = ConfigStore(tmp_path / "servers.json")
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=False, manage_lifecycle=False)
+
+    port = _find_free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    serve_task = asyncio.create_task(server.serve())
+
+    captured: list[tuple[str, list[str] | None, str | None]] = []
+
+    def fake_launch(executable: str, args: list[str] | None = None, **kw: object) -> tuple[int, list[str]]:
+        captured.append((executable, args, kw.get("cwd") if isinstance(kw.get("cwd"), str) else None))
+        return 54321, [executable, *(args or [])]
+
+    monkeypatch.setattr(manager, "_launch_detached", fake_launch)
+
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        async with httpx.AsyncClient(base_url=base_url, timeout=10.0) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/health")
+                    if r.status_code == 200:
+                        break
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(0.05)
+
+            r_srv = await client.post(
+                "/api/servers",
+                json={
+                    "id": "anicraft",
+                    "name": "AniCraft",
+                    "transport": "stdio",
+                    "command": str(cli_exe),
+                    "args": ["mcp", "--automation-read-root", str(tmp_path)],
+                    "enabled": False,
+                },
+            )
+            assert r_srv.status_code == 201
+
+            res_launch = await client.post("/api/servers/anicraft/launch")
+            assert res_launch.status_code == 200
+            assert res_launch.json()["pid"] == 54321
+            assert captured == [(str(gui_exe), [], str(app_dir))]
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(serve_task, timeout=10.0)
+
+
+@pytest.mark.asyncio
+async def test_ai_tools_start_empty_and_add_by_search(tmp_path: Path) -> None:
+    store = ConfigStore(tmp_path / "servers.json")
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=False, manage_lifecycle=False)
+
+    port = _find_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    uv_config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uv_config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    serve_task = asyncio.create_task(server.serve())
+
+    try:
+        async with httpx.AsyncClient(base_url=base_url) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/info")
+                    if r.status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    await asyncio.sleep(0.05)
+
+            # Starts empty on first use
+            res_list = await client.get("/api/ai-tools")
+            assert res_list.status_code == 200
+            assert res_list.json() == []
+
+            # Search all known AI agents via query
+            res_search = await client.get("/api/ai-tools/detect", params={"include_all": "true", "q": "cursor"})
+            assert res_search.status_code == 200
+            matches = res_search.json()
+            assert any(item["id"] == "cursor" and item["already_added"] is False for item in matches)
+
+            # Add Cursor from search result
+            cursor_item = next(item for item in matches if item["id"] == "cursor")
+            res_add = await client.post("/api/ai-tools", json={
+                "id": cursor_item["id"],
+                "name": cursor_item["name"],
+                "kind": cursor_item["kind"],
+                "executable": cursor_item["executable"],
+                "config_path": cursor_item["config_path"],
+                "config_format": cursor_item["config_format"],
+                "installed": cursor_item["installed"],
+                "description": cursor_item["description"],
+                "enabled": True,
+                "access_mode": "selected",
+            })
+            assert res_add.status_code == 201
+
+            # Verify it now appears in list and is marked already_added in search
+            res_list_after = await client.get("/api/ai-tools")
+            assert [item["id"] for item in res_list_after.json()] == ["cursor"]
+
+            res_search_after = await client.get("/api/ai-tools/detect", params={"include_all": "true", "q": "cursor"})
+            assert any(item["id"] == "cursor" and item["already_added"] is True for item in res_search_after.json())
+
+            # Verify UI does not auto-register on load and includes the search input
+            res_html = await client.get("/")
+            assert res_html.status_code == 200
+            assert "didInitialAutoScan" not in res_html.text
+            assert 'id="aiDetectSearchInput"' in res_html.text
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(serve_task, timeout=10.0)
+
+
+@pytest.mark.asyncio
+async def test_router_mode_meta_tools_and_filtering_end_to_end(tmp_path: Path) -> None:
+    import json
+
+    store = ConfigStore(tmp_path / "servers.json")
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=True, manage_lifecycle=True)
+
+    port = _find_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    uv_config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uv_config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    serve_task = asyncio.create_task(server.serve())
+
+    try:
+        async with httpx.AsyncClient(base_url=base_url) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/info")
+                    if r.status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    await asyncio.sleep(0.1)
+
+            r1 = await client.post("/api/servers", json={
+                "id": "alpha", "name": "Alpha", "transport": "stdio",
+                "command": sys.executable, "args": [DUMMY_SERVER], "enabled": True,
+            })
+            assert r1.status_code == 201
+
+            r2 = await client.post("/api/servers", json={
+                "id": "beta", "name": "Beta", "transport": "stdio",
+                "command": sys.executable, "args": [DUMMY_SERVER], "enabled": True,
+            })
+            assert r2.status_code == 201
+
+            r_ai = await client.post("/api/ai-tools", json={
+                "id": "antigravity",
+                "name": "Antigravity",
+                "kind": "ide",
+                "access_mode": "selected",
+                "tool_exposure": "router",
+                "allowed_servers": ["alpha"],
+                "allowed_software": [],
+            })
+            assert r_ai.status_code == 201
+            assert r_ai.json()["tool_exposure"] == "router"
+
+        async with streamable_http_client(f"{base_url}/clients/antigravity/mcp") as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+
+                # tools/list should return only the 4 static meta-tools
+                tools_res = await session.list_tools()
+                names = {t.name for t in tools_res.tools}
+                assert names == {
+                    "unified__list_servers",
+                    "unified__find_tools",
+                    "unified__describe_tool",
+                    "unified__call_tool",
+                }
+
+                # unified__list_servers only shows allowed 'alpha'
+                srv_res = await session.call_tool("unified__list_servers", {})
+                assert not srv_res.is_error
+                srv_data = json.loads(srv_res.content[0].text)  # type: ignore[union-attr]
+                assert [s["id"] for s in srv_data["servers"]] == ["alpha"]
+                assert srv_data["servers"][0]["tool_count"] == 2
+
+                # unified__find_tools finds alpha__add but not beta__add
+                find_res = await session.call_tool("unified__find_tools", {"query": "add"})
+                assert not find_res.is_error
+                find_data = json.loads(find_res.content[0].text)  # type: ignore[union-attr]
+                assert find_data["total"] == 1
+                assert find_data["tools"][0]["unified_name"] == "alpha__add"
+
+                # unified__describe_tool returns input_schema for alpha__add
+                desc_res = await session.call_tool(
+                    "unified__describe_tool",
+                    {"server_id": "alpha", "tool_name": "add"},
+                )
+                assert not desc_res.is_error
+                desc_data = json.loads(desc_res.content[0].text)  # type: ignore[union-attr]
+                assert desc_data["unified_name"] == "alpha__add"
+                assert "a" in desc_data["input_schema"]["properties"]
+
+                # unified__call_tool executes alpha__add
+                call_res = await session.call_tool(
+                    "unified__call_tool",
+                    {"server_id": "alpha", "tool_name": "add", "arguments": {"a": 9, "b": 4}},
+                )
+                assert not call_res.is_error
+                assert call_res.content[0].text == "13"  # type: ignore[union-attr]
+
+                # Calling disallowed beta__add fails cleanly
+                blocked_res = await session.call_tool(
+                    "unified__call_tool",
+                    {"tool_name": "beta__add", "arguments": {"a": 1, "b": 2}},
+                )
+                assert blocked_res.is_error
+
+                # Recursive meta-tool call is rejected
+                rec_res = await session.call_tool(
+                    "unified__call_tool",
+                    {"tool_name": "unified__list_servers", "arguments": {}},
+                )
+                assert rec_res.is_error
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(serve_task, timeout=10.0)
+
+
+@pytest.mark.asyncio
+async def test_app_attach_detach_and_toggle_refreshes_cache_and_syncs_agent(tmp_path: Path) -> None:
+    import json
+
+    store = ConfigStore(tmp_path / "servers.json")
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+    app = create_web_app(manager, mcp_server, mount_mcp=True, manage_lifecycle=True)
+
+    agent_cfg_path = tmp_path / "antigravity_mcp_config.json"
+    port = _find_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    uv_config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uv_config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    serve_task = asyncio.create_task(server.serve())
+
+    try:
+        async with httpx.AsyncClient(base_url=base_url) as client:
+            for _ in range(50):
+                try:
+                    r = await client.get("/api/info")
+                    if r.status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    await asyncio.sleep(0.1)
+
+            r_srv = await client.post("/api/servers", json={
+                "id": "alpha", "name": "Alpha", "transport": "stdio",
+                "command": sys.executable, "args": [DUMMY_SERVER], "enabled": True,
+            })
+            assert r_srv.status_code == 201
+
+            r_ai = await client.post("/api/ai-tools", json={
+                "id": "antigravity",
+                "name": "Antigravity",
+                "kind": "ide",
+                "config_path": str(agent_cfg_path),
+                "config_format": "mcpServers",
+                "access_mode": "selected",
+                "tool_exposure": "router",
+                "allowed_servers": [],
+                "allowed_software": [],
+            })
+            assert r_ai.status_code == 201
+            assert not agent_cfg_path.exists()
+
+            # Attach 'alpha' to the AI agent -> auto-syncs agent config file
+            r_attach = await client.put("/api/ai-tools/antigravity", json={
+                "access_mode": "selected",
+                "allowed_servers": ["alpha"],
+            })
+            assert r_attach.status_code == 200
+            assert agent_cfg_path.exists()
+            cfg_data = json.loads(agent_cfg_path.read_text(encoding="utf-8"))
+            assert cfg_data["mcpServers"]["unified-mcp"]["url"].endswith("/clients/antigravity/mcp")
+
+            # Verify router session sees 'alpha'
+            async with streamable_http_client(f"{base_url}/clients/antigravity/mcp") as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    res1 = await session.call_tool("unified__list_servers", {})
+                    data1 = json.loads(res1.content[0].text)  # type: ignore[union-attr]
+                    assert [s["id"] for s in data1["servers"]] == ["alpha"]
+
+                    # Disable 'alpha' -> cache refreshes & router immediately hides 'alpha'
+                    r_disable = await client.post("/api/servers/alpha/toggle", json={"enabled": False})
+                    assert r_disable.status_code == 200
+                    res2 = await session.call_tool("unified__list_servers", {})
+                    data2 = json.loads(res2.content[0].text)  # type: ignore[union-attr]
+                    assert data2["servers"] == []
+
+                    # Re-enable 'alpha' -> cache refreshes & router immediately sees 'alpha' again
+                    r_enable = await client.post("/api/servers/alpha/toggle", json={"enabled": True})
+                    assert r_enable.status_code == 200
+                    res3 = await session.call_tool("unified__list_servers", {})
+                    data3 = json.loads(res3.content[0].text)  # type: ignore[union-attr]
+                    assert [s["id"] for s in data3["servers"]] == ["alpha"]
+
+                    # Detach 'alpha' from the AI agent -> router hides 'alpha'
+                    r_detach = await client.put("/api/ai-tools/antigravity", json={
+                        "access_mode": "selected",
+                        "allowed_servers": [],
+                    })
+                    assert r_detach.status_code == 200
+                    res4 = await session.call_tool("unified__list_servers", {})
+                    data4 = json.loads(res4.content[0].text)  # type: ignore[union-attr]
+                    assert data4["servers"] == []
     finally:
         server.should_exit = True
         await asyncio.wait_for(serve_task, timeout=10.0)

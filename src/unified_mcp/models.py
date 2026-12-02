@@ -221,6 +221,7 @@ class LocalSoftwareUpdateRequest(BaseModel):
 AIToolKind = Literal["ide", "cli", "desktop"]
 AIToolConfigFormat = Literal["mcpServers", "vscode_mcp", "gemini_settings", "claude_code", "zed"]
 AIToolAccessMode = Literal["all", "selected"]
+AIToolExposureMode = Literal["flat", "router"]
 
 
 class AIToolConfig(BaseModel):
@@ -236,6 +237,7 @@ class AIToolConfig(BaseModel):
     description: str = Field(default="")
     enabled: bool = Field(default=True)
     access_mode: AIToolAccessMode = Field(default="selected")
+    tool_exposure: AIToolExposureMode = Field(default="flat")
     allowed_servers: list[str] = Field(default_factory=list)
     allowed_software: list[str] = Field(default_factory=list)
 
@@ -261,6 +263,7 @@ class AIToolCreateRequest(BaseModel):
     description: str = Field(default="")
     enabled: bool = Field(default=True)
     access_mode: AIToolAccessMode = Field(default="selected")
+    tool_exposure: AIToolExposureMode = Field(default="flat")
     allowed_servers: list[str] = Field(default_factory=list)
     allowed_software: list[str] = Field(default_factory=list)
 
@@ -282,6 +285,7 @@ class AIToolCreateRequest(BaseModel):
             description=self.description.strip(),
             enabled=self.enabled,
             access_mode=self.access_mode,
+            tool_exposure=self.tool_exposure,
             allowed_servers=list(dict.fromkeys(self.allowed_servers)),
             allowed_software=list(dict.fromkeys(self.allowed_software)),
         )
@@ -297,6 +301,7 @@ class AIToolUpdateRequest(BaseModel):
     description: str | None = None
     enabled: bool | None = None
     access_mode: AIToolAccessMode | None = None
+    tool_exposure: AIToolExposureMode | None = None
     allowed_servers: list[str] | None = None
     allowed_software: list[str] | None = None
 
