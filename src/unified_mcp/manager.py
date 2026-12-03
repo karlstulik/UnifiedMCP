@@ -6,6 +6,7 @@ import logging
 import os
 import platform
 import subprocess
+import sys
 from contextlib import AsyncExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -56,6 +57,19 @@ def split_unified_name(unified_name: str) -> tuple[str, str]:
     if not server_id or not item_name:
         raise ValueError(f"Invalid unified name '{unified_name}'.")
     return server_id, item_name
+
+
+def _format_exception_message(exc: BaseException) -> str:
+    """Return a concise error message, unwrapping ExceptionGroup leaves."""
+    if isinstance(exc, BaseExceptionGroup):
+        messages: list[str] = []
+        for sub in exc.exceptions:
+            msg = _format_exception_message(sub)
+            if msg and msg not in messages:
+                messages.append(msg)
+        if messages:
+            return "; ".join(messages)
+    return str(exc) or type(exc).__name__
 
 
 class _ManagedConnection:
@@ -156,8 +170,13 @@ class _ManagedConnection:
                         env=merged_env,
                         cwd=self.config.cwd or None,
                     )
+                    errlog = (
+                        sys.stderr
+                        if sys.stderr is not None
+                        else stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
+                    )
                     read_stream, write_stream = await stack.enter_async_context(
-                        stdio_client(params)
+                        stdio_client(params, errlog=errlog)
                     )
                 elif self.config.transport == TransportType.STREAMABLE_HTTP:
                     http_client = None
@@ -198,9 +217,10 @@ class _ManagedConnection:
             self.status = "disconnected"
             raise
         except Exception as exc:
-            logger.warning("Downstream MCP server '%s' failed: %s", self.config.id, exc)
+            err_msg = _format_exception_message(exc)
+            logger.warning("Downstream MCP server '%s' failed: %s", self.config.id, err_msg)
             self.status = "error"
-            self.error = str(exc)
+            self.error = err_msg
             self.session = None
             self.tools = []
             self.resources = []

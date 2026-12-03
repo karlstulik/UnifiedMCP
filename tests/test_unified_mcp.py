@@ -1271,3 +1271,51 @@ async def test_discovery_cache_stores_once_and_updates_incrementally(
         assert len(calls) == 2
         assert d4["cached"] is True
         assert [a["id"] for a in d4["computer_apps"]] == ["demo-app", "new-app"]
+
+
+def test_format_exception_message_unwraps_exception_groups() -> None:
+    from unified_mcp.manager import _format_exception_message
+
+    inner = ExceptionGroup("unhandled errors in a TaskGroup", [RuntimeError("Connection closed")])
+    outer = ExceptionGroup("unhandled errors in a TaskGroup", [inner])
+    assert _format_exception_message(outer) == "Connection closed"
+
+    multi = ExceptionGroup(
+        "unhandled errors in a TaskGroup",
+        [RuntimeError("First error"), ValueError("Second error"), RuntimeError("First error")],
+    )
+    assert _format_exception_message(multi) == "First error; Second error"
+
+
+@pytest.mark.asyncio
+async def test_stdio_client_uses_devnull_errlog_when_stderr_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+    from unified_mcp.manager import _ManagedConnection
+
+    captured_errlogs: list[object] = []
+
+    @asynccontextmanager
+    async def fake_stdio_client(params: Any, errlog: Any = None):
+        captured_errlogs.append(errlog)
+        raise RuntimeError("boom")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr("unified_mcp.manager.stdio_client", fake_stdio_client)
+    monkeypatch.setattr(sys, "stderr", None)
+
+    cfg = ServerConfig(
+        id="dummy",
+        name="Dummy",
+        transport=TransportType.STDIO,
+        command="dummy-cmd",
+    )
+    conn = _ManagedConnection(cfg)
+    await conn.start()
+
+    assert conn.status == "error"
+    assert conn.error == "boom"
+    assert len(captured_errlogs) == 1
+    assert captured_errlogs[0] is not None
+
