@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import socket
 import sys
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import time
 import webbrowser
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -154,6 +156,62 @@ def _is_existing_unified_mcp(base_url: str) -> bool:
     except Exception:
         pass
     return False
+
+
+@contextlib.contextmanager
+def _startup_lock(port: int, timeout: float = 20.0) -> Iterator[None]:
+    """Serialize server-startup checks across concurrent UnifiedMCP launches."""
+    lock_path = Path(tempfile.gettempdir()) / f"unified_mcp_startup_{port}.lock"
+    fh = None
+    locked = False
+    try:
+        fh = open(lock_path, "a+b")
+        fh.seek(0)
+        if fh.tell() == 0:
+            fh.write(b"0")
+            fh.flush()
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fh.seek(0)
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+    except OSError:
+        pass
+
+    try:
+        yield
+    finally:
+        if fh is not None:
+            if locked:
+                try:
+                    fh.seek(0)
+                    if sys.platform == "win32":
+                        import msvcrt
+
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            try:
+                fh.close()
+            except OSError:
+                pass
 
 
 class BackgroundServer:
@@ -397,19 +455,36 @@ class DesktopApp:
         )
 
     def run(self) -> None:
-        if _is_port_open(self.host, self.port) and _is_existing_unified_mcp(self.base_url):
-            logger.info("Existing Unified MCP server detected at %s; attaching UI.", self.base_url)
-            self._owns_server = False
-        else:
-            self._server = BackgroundServer(
-                host=self.host,
-                port=self.port,
-                config_path=self.config_path,
-                log_level=self.log_level,
-            )
-            self._server.start()
-            self._owns_server = True
-            logger.info("Unified MCP server started at %s", self.base_url)
+        with _startup_lock(self.port):
+            if _is_port_open(self.host, self.port) and _is_existing_unified_mcp(self.base_url):
+                logger.info(
+                    "Existing Unified MCP server detected at %s; attaching UI.", self.base_url
+                )
+                self._owns_server = False
+            else:
+                server = BackgroundServer(
+                    host=self.host,
+                    port=self.port,
+                    config_path=self.config_path,
+                    log_level=self.log_level,
+                )
+                try:
+                    server.start()
+                except RuntimeError:
+                    if _is_port_open(self.host, self.port) and _is_existing_unified_mcp(
+                        self.base_url
+                    ):
+                        logger.info(
+                            "Existing Unified MCP server became available at %s; attaching UI.",
+                            self.base_url,
+                        )
+                        self._owns_server = False
+                    else:
+                        raise
+                else:
+                    self._server = server
+                    self._owns_server = True
+                    logger.info("Unified MCP server started at %s", self.base_url)
 
         icon_image = create_tray_image(64)
         self._tray = pystray.Icon(

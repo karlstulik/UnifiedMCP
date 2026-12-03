@@ -12,6 +12,7 @@ from unified_mcp.desktop import (
     BackgroundServer,
     DesktopApp,
     _ensure_ico_file,
+    _startup_lock,
     create_tray_image,
     parse_args as parse_desktop_args,
     resolve_default_config_path,
@@ -111,3 +112,68 @@ def test_desktop_app_hide_show_and_quit(tmp_path: Path) -> None:
     mock_tray.stop.assert_called_once()
     mock_window.destroy.assert_called_once()
     mock_server.stop.assert_called_once()
+
+
+def test_startup_lock_serializes_concurrent_threads() -> None:
+    import threading
+    import time
+
+    port = _find_free_port()
+    events: list[str] = []
+
+    def worker(name: str) -> None:
+        with _startup_lock(port, timeout=5.0):
+            events.append(f"{name}-enter")
+            time.sleep(0.1)
+            events.append(f"{name}-exit")
+
+    t1 = threading.Thread(target=worker, args=("first",))
+    t2 = threading.Thread(target=worker, args=("second",))
+    t1.start()
+    time.sleep(0.02)
+    t2.start()
+    t1.join()
+    t2.join()
+
+    assert events in (
+        ["first-enter", "first-exit", "second-enter", "second-exit"],
+        ["second-enter", "second-exit", "first-enter", "first-exit"],
+    )
+
+
+def test_desktop_app_run_attaches_when_server_starts_concurrently(
+    tmp_path: Path, monkeypatch
+) -> None:
+    port = _find_free_port()
+    app = DesktopApp(
+        host="127.0.0.1",
+        port=port,
+        config_path=tmp_path / "mcp_servers.json",
+        tray_only=True,
+    )
+
+    port_open_calls = 0
+
+    def fake_is_port_open(_host: str, _port: int) -> bool:
+        nonlocal port_open_calls
+        port_open_calls += 1
+        return port_open_calls >= 2
+
+    monkeypatch.setattr("unified_mcp.desktop._is_port_open", fake_is_port_open)
+    monkeypatch.setattr("unified_mcp.desktop._is_existing_unified_mcp", lambda _url: True)
+    monkeypatch.setattr(
+        BackgroundServer,
+        "start",
+        lambda self, timeout=15.0: (_ for _ in ()).throw(
+            RuntimeError("Failed to start Unified MCP server: 3")
+        ),
+    )
+
+    mock_tray = MagicMock()
+    monkeypatch.setattr("unified_mcp.desktop.pystray.Icon", lambda *a, **kw: mock_tray)
+
+    app.run()
+
+    assert app._owns_server is False
+    assert app._server is None
+    mock_tray.run.assert_called_once()
