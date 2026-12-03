@@ -907,7 +907,7 @@ async def test_router_mode_meta_tools_and_filtering_end_to_end(tmp_path: Path) -
             async with ClientSession(read, write) as session:
                 await session.initialize()
 
-                # tools/list should return only the 5 static meta-tools
+                # tools/list should return only the 6 static meta-tools
                 tools_res = await session.list_tools()
                 names = {t.name for t in tools_res.tools}
                 assert names == {
@@ -916,6 +916,7 @@ async def test_router_mode_meta_tools_and_filtering_end_to_end(tmp_path: Path) -
                     "unified__find_tools",
                     "unified__describe_tool",
                     "unified__call_tool",
+                    "unified__call_tools",
                 }
                 desc_server_tool = next(
                     t for t in tools_res.tools if t.name == "unified__describe_server"
@@ -923,9 +924,22 @@ async def test_router_mode_meta_tools_and_filtering_end_to_end(tmp_path: Path) -
                 assert "alpha" in (desc_server_tool.description or "")
                 assert "beta" not in (desc_server_tool.description or "")
 
-                # unified__describe_server returns all tools + schemas for alpha in 1 call
-                ds_res = await session.call_tool(
+                # unified__describe_server omits schemas by default
+                ds_default_res = await session.call_tool(
                     "unified__describe_server", {"server_id": "alpha"}
+                )
+                assert not ds_default_res.is_error
+                ds_default_text = ds_default_res.content[0].text  # type: ignore[union-attr]
+                assert "\n  " not in ds_default_text  # compact JSON
+                ds_default_data = json.loads(ds_default_text)
+                assert ds_default_data["server_id"] == "alpha"
+                assert ds_default_data["tool_count"] == 2
+                assert all("input_schema" not in t for t in ds_default_data["tools"])
+
+                # unified__describe_server returns schemas when include_schemas=True
+                ds_res = await session.call_tool(
+                    "unified__describe_server",
+                    {"server_id": "alpha", "include_schemas": True},
                 )
                 assert not ds_res.is_error
                 ds_data = json.loads(ds_res.content[0].text)  # type: ignore[union-attr]
@@ -1055,6 +1069,7 @@ async def test_hybrid_direct_expose_in_router_mode(tmp_path: Path) -> None:
                     "unified__find_tools",
                     "unified__describe_tool",
                     "unified__call_tool",
+                    "unified__call_tools",
                     "alpha__add",
                     "alpha__echo",
                 }.issubset(names)
@@ -1318,4 +1333,118 @@ async def test_stdio_client_uses_devnull_errlog_when_stderr_is_none(
     assert conn.error == "boom"
     assert len(captured_errlogs) == 1
     assert captured_errlogs[0] is not None
+
+
+@pytest.mark.asyncio
+async def test_tight_router_instructions_prompt_hints_cap_and_truncation(tmp_path: Path) -> None:
+    import json
+    import mcp.types as types
+    from unified_mcp.manager import (
+        DESCRIBE_SERVER_SCHEMA_LIMIT,
+        MAX_TOOL_RESULT_CHARS,
+        UNIFIED_USAGE_PROMPT_NAME,
+        _ManagedConnection,
+        _truncate_call_result,
+    )
+
+    store = ConfigStore(tmp_path / "servers.json")
+    manager = MCPServerManager(store)
+    mcp_server = create_unified_mcp_server(manager)
+
+    # 1. Server instructions steer agents toward router + native batch, no Python CAD
+    instructions = mcp_server.instructions or ""
+    assert "unified__list_servers" in instructions
+    assert "unified__find_tools" in instructions
+    assert "solidcraft__skill_reference" in instructions
+    assert "solidcraft__batch" in instructions
+    assert "Do NOT write Python" in instructions
+
+    # 2. unified__usage prompt is exposed and retrievable
+    prompts = manager.get_all_prompts()
+    assert any(p.name == UNIFIED_USAGE_PROMPT_NAME for p in prompts)
+    usage_prompt = await manager.get_prompt(UNIFIED_USAGE_PROMPT_NAME)
+    usage_text = usage_prompt.messages[0].content.text  # type: ignore[union-attr]
+    assert "unified__list_servers" in usage_text
+    assert "solidcraft__batch" in usage_text
+
+    # 3. SolidCraft usage_hint + schema-count cap + compact JSON
+    solid_cfg = store.add_server(
+        ServerConfig(
+            id="solidcraft",
+            name="SolidCraft",
+            transport=TransportType.STDIO,
+            command="dummy",
+            enabled=True,
+        )
+    )
+    solid_conn = _ManagedConnection(solid_cfg)
+    solid_conn.status = "connected"
+    solid_conn.tools = [
+        types.Tool(
+            name=f"tool_{i}",
+            description=f"Tool {i}",
+            input_schema={"type": "object", "properties": {"x": {"type": "integer"}}},
+        )
+        for i in range(DESCRIBE_SERVER_SCHEMA_LIMIT + 5)
+    ]
+    manager._connections["solidcraft"] = solid_conn
+
+    list_res = await manager._call_router_meta_tool("unified__list_servers", {})
+    list_text = list_res.content[0].text  # type: ignore[union-attr]
+    assert "\n  " not in list_text
+    list_data = json.loads(list_text)
+    assert len(list_data["servers"]) == 1
+    assert "solidcraft__skill_reference" in list_data["servers"][0]["usage_hint"]
+    assert "solidcraft__batch" in list_data["servers"][0]["usage_hint"]
+
+    # include_schemas=True is capped when tool count > DESCRIBE_SERVER_SCHEMA_LIMIT
+    desc_res = await manager._call_router_meta_tool(
+        "unified__describe_server",
+        {"server_id": "solidcraft", "include_schemas": True},
+    )
+    desc_text = desc_res.content[0].text  # type: ignore[union-attr]
+    assert "\n  " not in desc_text
+    desc_data = json.loads(desc_text)
+    assert desc_data["schemas_omitted"] is True
+    assert "usage_hint" in desc_data
+    assert all("input_schema" not in t for t in desc_data["tools"])
+
+    # 4. unified__call_tools fans out calls and blocks recursive unified__* calls
+    class _FakeSession:
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=f"ok:{name}:{arguments.get('v')}")],
+                is_error=False,
+            )
+
+    solid_conn.session = _FakeSession()  # type: ignore[assignment]
+    batch_res = await manager._call_router_meta_tool(
+        "unified__call_tools",
+        {
+            "calls": [
+                {"server_id": "solidcraft", "tool_name": "tool_0", "arguments": {"v": 1}},
+                {"tool_name": "unified__list_servers", "arguments": {}},
+            ]
+        },
+    )
+    assert batch_res.is_error is True
+    batch_data = json.loads(batch_res.content[0].text)  # type: ignore[union-attr]
+    assert batch_data["results"][0] == {
+        "tool_name": "solidcraft__tool_0",
+        "is_error": False,
+        "text": "ok:tool_0:1",
+    }
+    assert batch_data["results"][1]["is_error"] is True
+    assert "recursively" in batch_data["results"][1]["text"]
+
+    # 5. Oversized downstream tool results are truncated
+    huge = types.CallToolResult(
+        content=[types.TextContent(type="text", text="A" * (MAX_TOOL_RESULT_CHARS + 250))],
+        is_error=False,
+    )
+    truncated = _truncate_call_result(huge)
+    out_text = truncated.content[0].text  # type: ignore[union-attr]
+    assert len(out_text) < MAX_TOOL_RESULT_CHARS + 120
+    assert "truncated 250 chars" in out_text
+
 

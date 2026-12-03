@@ -7,6 +7,9 @@ It includes a local **Web UI** and an optional **Windows desktop/tray app** to m
 ## What It Does
 
 - **One Endpoint for All Servers**: Aggregates tools, resources, and prompts from multiple downstream MCP servers (`stdio`, `streamable_http`, and `sse`).
+- **Cheap Router Mode by Default**: AI clients default to `tool_exposure: "router"` (`unified__list_servers`, `unified__describe_server`, `unified__find_tools`, `unified__describe_tool`, `unified__call_tool`, `unified__call_tools`) so large servers (e.g. PdfCraft with 200+ tools) do not flood agent context.
+- **Direct Exposure for CAD-Heavy Clients**: Set `expose_directly: true` on a server (such as SolidCraft) to expose its tools directly alongside the router meta-tools, avoiding an extra hop on `solidcraft__batch`.
+- **Native MCP Path First**: Agents should use native MCP `batch` / command tools rather than generating Python or CLI wrapper scripts; Python/CLI is for CI/replay only.
 - **Prevents Name Collisions**: Automatically namespaces tools and prompts as `<server_id>__<name>`.
 - **Visual Management**: Add, edit, enable/disable, and reconnect servers from the dashboard, with configuration saved to `mcp_servers.json`.
 - **Flexible Transports**: Supports Streamable HTTP (`/mcp`), legacy SSE (`/sse`), and `stdio`.

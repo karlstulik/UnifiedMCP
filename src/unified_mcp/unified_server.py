@@ -134,7 +134,20 @@ def create_unified_mcp_server(
         instructions=(
             "Unified MCP Server aggregating tools, resources, and prompts from all "
             "enabled downstream MCP servers. Tools and prompts are namespaced as "
-            "<server_id>__<name>."
+            "<server_id>__<name>.\n\n"
+            "Router protocol (keep context small):\n"
+            "1. Call unified__list_servers to see available servers and usage_hint guidance.\n"
+            "2. Use unified__find_tools (or unified__describe_server without schemas) to locate "
+            "tools; call unified__describe_tool only for the specific tool(s) you need. Never dump "
+            "all schemas on large servers (e.g. PdfCraft with 200+ tools).\n"
+            "3. Call native MCP tools (and native batch/command tools) via unified__call_tool or "
+            "unified__call_tools. Do NOT write Python, shell, or CLI wrapper scripts when an MCP "
+            "tool exists.\n"
+            "4. SolidCraft: call solidcraft__skill_reference first, then use a few large "
+            "solidcraft__batch calls (units mm, Z up; edit the parametric timeline via "
+            "timeline.edit, do not rebuild from scratch; never call unfiltered list_commands; "
+            "never write .py files to model).\n"
+            "5. Never invoke unified__* meta-tools recursively via unified__call_tool."
         ),
         on_list_tools=handle_list_tools,
         on_call_tool=handle_call_tool,

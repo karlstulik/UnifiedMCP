@@ -42,6 +42,91 @@ from unified_mcp.models import (
 logger = logging.getLogger(__name__)
 
 NAMESPACE_SEP = "__"
+DESCRIBE_SERVER_SCHEMA_LIMIT = 20
+MAX_TOOL_RESULT_CHARS = 50_000
+UNIFIED_USAGE_PROMPT_NAME = "unified__usage"
+UNIFIED_USAGE_PROMPT_TEXT = (
+    "UnifiedMCP Router Protocol (keep context and round-trips minimal):\n"
+    "1. Call unified__list_servers to inspect connected servers, tool counts, and usage_hint.\n"
+    "2. Use unified__find_tools (or unified__describe_server with include_schemas=false) to "
+    "locate tools; call unified__describe_tool only for the specific tool(s) you need. Never "
+    "dump all schemas on large servers (e.g. PdfCraft with 200+ tools).\n"
+    "3. Execute native MCP tools (and native batch/command tools) via unified__call_tool or "
+    "unified__call_tools. Do NOT write Python, shell, or CLI wrapper scripts when an MCP tool "
+    "exists (Python/CLI is for CI/replay only).\n"
+    "4. SolidCraft: call solidcraft__skill_reference first, then a few large solidcraft__batch "
+    "calls (units mm, Z up; edit the parametric timeline via timeline.edit, do not rebuild from "
+    "scratch; never call unfiltered list_commands; never write .py files to model).\n"
+    "5. Never invoke unified__* meta-tools recursively via unified__call_tool."
+)
+
+_SERVER_USAGE_HINTS: dict[str, str] = {
+    "solidcraft": (
+        "Call solidcraft__skill_reference first, then use solidcraft__batch (units mm, Z up; "
+        "edit timeline via timeline.edit, do not rebuild). Never write .py files to model."
+    ),
+    "pdfcraft": (
+        "Large server (200+ tools): use unified__find_tools + unified__describe_tool for "
+        "individual tools; do not dump all schemas."
+    ),
+    "cadcraft": (
+        "Prefer native MCP batch/command tools via unified__call_tool; do not write Python/CLI wrappers."
+    ),
+    "anicraft": (
+        "Prefer native MCP batch/command tools via unified__call_tool; do not write Python/CLI wrappers."
+    ),
+    "filmcraft": (
+        "Prefer native MCP batch/command tools via unified__call_tool; do not write Python/CLI wrappers."
+    ),
+    "photocraft": (
+        "Prefer native MCP batch/command tools via unified__call_tool; do not write Python/CLI wrappers."
+    ),
+    "vectorcraft": (
+        "Prefer native MCP batch/command tools via unified__call_tool; do not write Python/CLI wrappers."
+    ),
+    "software": (
+        "Local desktop/CLI fallback (e.g. Blender bpy) only when no native Craft MCP server exists."
+    ),
+}
+
+
+def _get_server_usage_hint(server_id: str) -> str | None:
+    """Return a concise built-in usage hint for known server families, if any."""
+    sid = server_id.strip().lower()
+    if sid in _SERVER_USAGE_HINTS:
+        return _SERVER_USAGE_HINTS[sid]
+    for key, hint in _SERVER_USAGE_HINTS.items():
+        if sid.startswith(key):
+            return hint
+    return None
+
+
+def _truncate_call_result(
+    result: types.CallToolResult, *, max_chars: int = MAX_TOOL_RESULT_CHARS
+) -> types.CallToolResult:
+    """Truncate oversized text content in downstream tool results to protect agent context."""
+    changed = False
+    new_content: list[Any] = []
+    for item in result.content:
+        if getattr(item, "type", None) == "text":
+            text = getattr(item, "text", "")
+            if len(text) > max_chars:
+                omitted = len(text) - max_chars
+                truncated = (
+                    text[:max_chars]
+                    + f"\n... [truncated {omitted} chars; narrow your query or request specific fields]"
+                )
+                new_content.append(types.TextContent(type="text", text=truncated))
+                changed = True
+                continue
+        new_content.append(item)
+    if not changed:
+        return result
+    return types.CallToolResult(
+        content=new_content,
+        is_error=result.is_error,
+        structured_content=getattr(result, "structured_content", None),
+    )
 
 
 def make_unified_name(server_id: str, item_name: str) -> str:
@@ -906,7 +991,7 @@ class MCPServerManager:
 
     @classmethod
     def _json_result(cls, payload: Any, *, is_error: bool = False) -> types.CallToolResult:
-        return cls._text_result(json.dumps(payload, indent=2), is_error=is_error)
+        return cls._text_result(json.dumps(payload, separators=(",", ":")), is_error=is_error)
 
     # ------------------------------------------------------------------
     # Unified MCP aggregation & routing
@@ -947,8 +1032,10 @@ class MCPServerManager:
             types.Tool(
                 name="unified__describe_server",
                 description=(
-                    "Get all tool names, descriptions, and schemas for a specific downstream MCP server "
-                    f"or 'software' in a single call. {server_index}"
+                    "List tool names and descriptions for a specific downstream MCP server or "
+                    "'software'. Schemas are omitted by default (include_schemas=false) because "
+                    "some servers (e.g. PdfCraft) expose 200+ tools; prefer unified__find_tools "
+                    f"then unified__describe_tool for a single tool. {server_index}"
                 ),
                 input_schema={
                     "type": "object",
@@ -959,7 +1046,10 @@ class MCPServerManager:
                         },
                         "include_schemas": {
                             "type": "boolean",
-                            "description": "Include full input/output JSON schemas for each tool (default true).",
+                            "description": (
+                                f"Include full input/output JSON schemas (default false; "
+                                f"capped at {DESCRIBE_SERVER_SCHEMA_LIMIT} tools)."
+                            ),
                         },
                     },
                     "required": ["server_id"],
@@ -1038,6 +1128,41 @@ class MCPServerManager:
                     "required": ["tool_name"],
                 },
             ),
+            types.Tool(
+                name="unified__call_tools",
+                description=(
+                    "Execute multiple independent downstream MCP or local software tool calls in "
+                    f"one round-trip. {server_index}"
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "calls": {
+                            "type": "array",
+                            "description": "List of tool calls to execute concurrently.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "tool_name": {
+                                        "type": "string",
+                                        "description": "Unified tool name (<server_id>__<tool>) or bare tool name when server_id is given.",
+                                    },
+                                    "server_id": {
+                                        "type": "string",
+                                        "description": "Optional downstream server id (or 'software').",
+                                    },
+                                    "arguments": {
+                                        "type": "object",
+                                        "description": "Arguments object to pass to the target tool.",
+                                    },
+                                },
+                                "required": ["tool_name"],
+                            },
+                        },
+                    },
+                    "required": ["calls"],
+                },
+            ),
         ]
 
     def _get_flat_tools(
@@ -1095,8 +1220,9 @@ class MCPServerManager:
         args = arguments or {}
 
         if unified_name == "unified__list_servers":
-            servers = [
-                {
+            servers = []
+            for config, conn in self._iter_connected_servers(client_id):
+                item: dict[str, Any] = {
                     "id": config.id,
                     "name": config.name,
                     "description": config.description,
@@ -1105,29 +1231,31 @@ class MCPServerManager:
                     "resource_count": len(conn.resources),
                     "prompt_count": len(conn.prompts),
                 }
-                for config, conn in self._iter_connected_servers(client_id)
-            ]
-            software = [
-                {
-                    "id": app.id,
-                    "name": app.name,
-                    "description": app.description,
-                    "expose_directly": app.expose_directly,
-                    "has_cli": bool(app.cli_executable),
-                }
-                for app in self.store.list_software()
-                if app.enabled and self._is_software_allowed_for_client(app.id, client_id)
-            ]
+                hint = _get_server_usage_hint(config.id)
+                if hint:
+                    item["usage_hint"] = hint
+                servers.append(item)
+            software = []
+            sw_hint = _get_server_usage_hint("software")
+            for app in self.store.list_software():
+                if app.enabled and self._is_software_allowed_for_client(app.id, client_id):
+                    sw_item: dict[str, Any] = {
+                        "id": app.id,
+                        "name": app.name,
+                        "description": app.description,
+                        "expose_directly": app.expose_directly,
+                        "has_cli": bool(app.cli_executable),
+                    }
+                    if sw_hint:
+                        sw_item["usage_hint"] = sw_hint
+                    software.append(sw_item)
             return self._json_result({"servers": servers, "software": software})
 
         if unified_name == "unified__describe_server":
             server_id = str(args.get("server_id") or "").strip()
             if not server_id:
-                return types.CallToolResult(
-                    content=[types.TextContent(type="text", text="Missing required argument 'server_id'.")],
-                    is_error=True,
-                )
-            include_schemas = bool(args.get("include_schemas", True))
+                return self._text_result("Missing required argument 'server_id'.", is_error=True)
+            include_schemas = bool(args.get("include_schemas", False))
 
             server_name: str | None = None
             server_desc = ""
@@ -1147,24 +1275,27 @@ class MCPServerManager:
                         break
 
             if server_name is None:
-                return types.CallToolResult(
-                    content=[
-                        types.TextContent(
-                            type="text",
-                            text=f"Server '{server_id}' not found, not connected, or not enabled for this client.",
-                        )
-                    ],
+                return self._text_result(
+                    f"Server '{server_id}' not found, not connected, or not enabled for this client.",
                     is_error=True,
                 )
 
-            server_tools: list[dict[str, Any]] = []
+            matched_tools: list[tuple[str, types.Tool]] = []
             for t in self._get_flat_tools(client_id=client_id):
                 try:
                     sid, raw_name = split_unified_name(t.name)
                 except ValueError:
                     continue
-                if sid != server_id:
-                    continue
+                if sid == server_id:
+                    matched_tools.append((raw_name, t))
+
+            schemas_omitted = False
+            if include_schemas and len(matched_tools) > DESCRIBE_SERVER_SCHEMA_LIMIT:
+                include_schemas = False
+                schemas_omitted = True
+
+            server_tools: list[dict[str, Any]] = []
+            for raw_name, t in matched_tools:
                 entry: dict[str, Any] = {
                     "unified_name": t.name,
                     "name": raw_name,
@@ -1176,15 +1307,24 @@ class MCPServerManager:
                         entry["output_schema"] = t.output_schema
                 server_tools.append(entry)
 
-            return self._json_result(
-                {
-                    "server_id": server_id,
-                    "name": server_name,
-                    "description": server_desc,
-                    "tool_count": len(server_tools),
-                    "tools": server_tools,
-                }
-            )
+            payload: dict[str, Any] = {
+                "server_id": server_id,
+                "name": server_name,
+                "description": server_desc,
+                "tool_count": len(server_tools),
+                "tools": server_tools,
+            }
+            hint = _get_server_usage_hint(server_id)
+            if hint:
+                payload["usage_hint"] = hint
+            if schemas_omitted:
+                payload["schemas_omitted"] = True
+                payload["note"] = (
+                    f"Schemas omitted because '{server_id}' has {len(server_tools)} tools "
+                    f"(limit {DESCRIBE_SERVER_SCHEMA_LIMIT}). Use unified__find_tools + "
+                    "unified__describe_tool for individual tools."
+                )
+            return self._json_result(payload)
 
         if unified_name == "unified__find_tools":
             query = str(args.get("query") or "").strip().lower()
@@ -1220,22 +1360,13 @@ class MCPServerManager:
                     }
                 )
             page = matches[offset : offset + limit]
-            return types.CallToolResult(
-                content=[
-                    types.TextContent(
-                        type="text",
-                        text=json.dumps(
-                            {
-                                "total": len(matches),
-                                "offset": offset,
-                                "limit": limit,
-                                "tools": page,
-                            },
-                            indent=2,
-                        ),
-                    )
-                ],
-                is_error=False,
+            return self._json_result(
+                {
+                    "total": len(matches),
+                    "offset": offset,
+                    "limit": limit,
+                    "tools": page,
+                }
             )
 
         if unified_name == "unified__describe_tool":
@@ -1260,10 +1391,7 @@ class MCPServerManager:
                         "input_schema": t.input_schema,
                         "output_schema": t.output_schema,
                     }
-                    return types.CallToolResult(
-                        content=[types.TextContent(type="text", text=json.dumps(payload, indent=2))],
-                        is_error=False,
-                    )
+                    return self._json_result(payload)
             return types.CallToolResult(
                 content=[
                     types.TextContent(
@@ -1299,6 +1427,51 @@ class MCPServerManager:
                     is_error=True,
                 )
             return await self.call_tool(target_name, target_args or {}, client_id=client_id)
+
+        if unified_name == "unified__call_tools":
+            raw_calls = args.get("calls")
+            if not isinstance(raw_calls, list) or not raw_calls:
+                return self._text_result("'calls' must be a non-empty list.", is_error=True)
+
+            async def _run_one(item: Any) -> dict[str, Any]:
+                if not isinstance(item, dict):
+                    return {"tool_name": "", "is_error": True, "text": "Each call must be an object."}
+                raw_tool_name = str(item.get("tool_name") or "").strip()
+                if not raw_tool_name:
+                    return {
+                        "tool_name": "",
+                        "is_error": True,
+                        "text": "Missing required argument 'tool_name'.",
+                    }
+                target_name = self._resolve_router_tool_name(raw_tool_name, item.get("server_id"))
+                if target_name.startswith(f"unified{NAMESPACE_SEP}"):
+                    return {
+                        "tool_name": target_name,
+                        "is_error": True,
+                        "text": "Cannot invoke unified__* meta-tools recursively via unified__call_tools.",
+                    }
+                target_args = item.get("arguments")
+                if target_args is not None and not isinstance(target_args, dict):
+                    return {
+                        "tool_name": target_name,
+                        "is_error": True,
+                        "text": "'arguments' must be an object.",
+                    }
+                res = await self.call_tool(target_name, target_args or {}, client_id=client_id)
+                texts = [
+                    getattr(c, "text", "")
+                    for c in res.content
+                    if getattr(c, "type", None) == "text"
+                ]
+                return {
+                    "tool_name": target_name,
+                    "is_error": bool(res.is_error),
+                    "text": "\n".join(texts) if len(texts) != 1 else texts[0],
+                }
+
+            results = await asyncio.gather(*(_run_one(c) for c in raw_calls))
+            any_error = any(r["is_error"] for r in results)
+            return self._json_result({"results": list(results)}, is_error=any_error)
 
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=f"Unknown meta-tool '{unified_name}'.")],
@@ -1429,8 +1602,8 @@ class MCPServerManager:
                 self.recent_files.record_from_tool_call(
                     server_id, arguments, texts, search_roots=roots
                 )
-            return result
-        return self._text_result(str(result))
+            return _truncate_call_result(result)
+        return _truncate_call_result(self._text_result(str(result)))
 
     def get_all_resources(self, client_id: str | None = None) -> list[types.Resource]:
         aggregated: list[types.Resource] = []
@@ -1470,7 +1643,17 @@ class MCPServerManager:
         raise RuntimeError(f"Unexpected read_resource response from '{target_conn.config.id}'.")
 
     def get_all_prompts(self, client_id: str | None = None) -> list[types.Prompt]:
-        aggregated: list[types.Prompt] = []
+        aggregated: list[types.Prompt] = [
+            types.Prompt(
+                name=UNIFIED_USAGE_PROMPT_NAME,
+                title="Unified MCP Usage Protocol",
+                description=(
+                    "Concise router protocol for AI agents: list_servers -> find_tools / "
+                    "describe_tool -> native batch calls (no Python/CLI CAD wrappers)."
+                ),
+                arguments=[],
+            )
+        ]
         for config, conn in self._iter_connected_servers(client_id):
             for prompt in conn.prompts:
                 desc_prefix = f"[{config.name}] "
@@ -1496,6 +1679,16 @@ class MCPServerManager:
         *,
         client_id: str | None = None,
     ) -> types.GetPromptResult:
+        if unified_name == UNIFIED_USAGE_PROMPT_NAME:
+            return types.GetPromptResult(
+                description="Unified MCP router protocol",
+                messages=[
+                    types.PromptMessage(
+                        role="user",
+                        content=types.TextContent(type="text", text=UNIFIED_USAGE_PROMPT_TEXT),
+                    )
+                ],
+            )
         server_id, prompt_name = split_unified_name(unified_name)
         if not self._is_server_allowed_for_client(server_id, client_id):
             raise ValueError(f"Downstream MCP server '{server_id}' is not enabled for this client.")
